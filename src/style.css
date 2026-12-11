@@ -43,7 +43,7 @@ canvas.fire {
 canvas.pick {
   cursor: crosshair;
 }
-#mark {
+#marker {
   position: fixed;
   left: 0;
   top: 0;
@@ -51,7 +51,7 @@ canvas.pick {
   height: 0;
   pointer-events: none;
 }
-#mark::before {
+#marker::before {
   content: '';
   position: absolute;
   left: -11px;
@@ -63,7 +63,7 @@ canvas.pick {
   background: radial-gradient(circle, #ffd9a8 0 20%, rgb(255 120 30/0.75) 45%, transparent 72%);
   box-shadow: 0 0 18px 4px rgb(255 120 30/0.6);
 }
-#mark[hidden] {
+#marker[hidden] {
   display: none;
 }
 header {
@@ -85,7 +85,7 @@ header p {
   color: var(--dim);
   font-size: 15px;
 }
-#bar {
+#controls {
   position: fixed;
   left: 50%;
   bottom: max(16px, env(safe-area-inset-bottom));
@@ -103,17 +103,17 @@ header p {
   border-radius: 6px;
 }
 header,
-#bar {
+#controls {
   transition: opacity 0.5s;
 }
 body.idle header,
-body.idle #bar {
+body.idle #controls {
   opacity: 0;
 }
-body.idle #bar:not(:focus-within) {
+body.idle #controls:not(:focus-within) {
   pointer-events: none;
 }
-body.idle #bar:focus-within {
+body.idle #controls:focus-within {
   opacity: 1;
 }
 body.idle canvas {
@@ -164,7 +164,7 @@ input[type='range']::-moz-range-thumb {
   background: var(--ash);
   border: 0;
 }
-.btns {
+.buttons {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
@@ -193,12 +193,12 @@ button:hover {
 button:active {
   background: #1d130e;
 }
-button.main {
+button.primary {
   background: #b8460f;
   border-color: #d9682b;
   color: #fff;
 }
-button.main:hover {
+button.primary:hover {
   background: #cb5317;
 }
 button:disabled {
@@ -213,7 +213,7 @@ button[aria-pressed='true'] {
   outline: 2px solid var(--glow);
   outline-offset: 2px;
 }
-#msg {
+#message {
   position: fixed;
   inset: 0;
   display: grid;
@@ -222,17 +222,17 @@ button[aria-pressed='true'] {
   text-align: center;
   background: #080504;
 }
-#msg[hidden] {
+#message[hidden] {
   display: none;
 }
-#msg h2 {
+#message h2 {
   font:
     600 32px/1.05 Grenze,
     Georgia,
     serif;
   margin: 0 0 8px;
 }
-#msg p {
+#message p {
   margin: 0;
   max-width: 52ch;
   color: var(--dim);
@@ -242,7 +242,7 @@ button[aria-pressed='true'] {
     left: 16px;
     top: 12px;
   }
-  #bar {
+  #controls {
     left: 12px;
     right: 12px;
     translate: none;
@@ -254,12 +254,12 @@ button[aria-pressed='true'] {
   label {
     flex: 1;
   }
-  .btns {
+  .buttons {
     flex: 1 0 100%;
     display: grid;
     grid-template-columns: 1fr 1fr;
   }
-  #bLog {
+  #add-wood {
     grid-column: 1/-1;
   }
   input[type='range'] {

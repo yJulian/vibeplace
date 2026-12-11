@@ -16,11 +16,11 @@
   </head>
   <body>
     <canvas
-      id="c"
+      id="scene"
       tabindex="0"
       aria-label="3D fireplace. Arrow keys rotate the camera, plus and minus zoom."
     ></canvas>
-    <div id="mark" hidden></div>
+    <div id="marker" hidden></div>
     <header>
       <h1>Vibeplace</h1>
       <p id="help" role="status">
@@ -28,19 +28,21 @@
         fireplace overflows
       </p>
     </header>
-    <div id="bar">
-      <label for="sFire">Flames<input id="sFire" type="range" min="0" max="100" value="60" /></label>
-      <label for="sWind">Draft<input id="sWind" type="range" min="0" max="100" value="15" /></label>
-      <label for="sMoon">Moonlight<input id="sMoon" type="range" min="0" max="100" value="45" /></label>
-      <div class="btns">
-        <button id="bLog" class="main" type="button">Add wood</button>
-        <button id="bIgn" type="button" aria-pressed="false">Relight</button>
-        <button id="bPoke" type="button">Stir</button>
-        <button id="bClr" type="button">Tidy up</button>
-        <button id="bSnd" type="button" aria-pressed="false">Sound on</button>
+    <div id="controls">
+      <label for="flames">Flames<input id="flames" type="range" min="0" max="100" value="60" /></label>
+      <label for="draft">Draft<input id="draft" type="range" min="0" max="100" value="15" /></label>
+      <label for="moonlight"
+        >Moonlight<input id="moonlight" type="range" min="0" max="100" value="45"
+      /></label>
+      <div class="buttons">
+        <button id="add-wood" class="primary" type="button">Add wood</button>
+        <button id="relight" type="button" aria-pressed="false">Relight</button>
+        <button id="stir" type="button">Stir</button>
+        <button id="tidy-up" type="button">Tidy up</button>
+        <button id="sound" type="button" aria-pressed="false">Sound on</button>
       </div>
     </div>
-    <div id="msg" role="status">
+    <div id="message" role="status">
       <h2>Lighting the fire</h2>
       <p>Compiling shaders.</p>
     </div>
