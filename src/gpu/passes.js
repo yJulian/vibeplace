@@ -1,11 +1,8 @@
-import { renderShaders, simShaders } from '../shaders/index.js';
-
 const keepAlpha = { srcFactor: 'zero', dstFactor: 'one' };
 const ADD = { color: { srcFactor: 'one', dstFactor: 'one' }, alpha: keepAlpha };
 const ADD_WEIGHTED = { color: { srcFactor: 'src-alpha', dstFactor: 'one' }, alpha: keepAlpha };
 
-export function createRenderPasses({ compute, render }, canvasFormat) {
-  const s = renderShaders;
+export function createRenderPasses({ compute, render }, s, canvasFormat) {
   const transport = { hA: 'texture', hB: 'texture', hC: 'texture' };
   const outTransport = { oA: 'outTexture', oB: 'outTexture', oC: 'outTexture' };
   return {
@@ -43,8 +40,7 @@ export function createRenderPasses({ compute, render }, canvasFormat) {
   };
 }
 
-export function createSimPasses({ compute }) {
-  const s = simShaders;
+export function createSimPasses({ compute }, s) {
   return {
     advect: compute(
       'advect',

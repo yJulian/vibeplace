@@ -1,4 +1,6 @@
 import { CELLS, SPARKS } from '../constants.js';
+import { packGroup } from '../scenes/geometry.js';
+import { createShaders } from '../shaders/index.js';
 import { createPassBuilder } from './pass-builder.js';
 import { createRenderPasses, createSimPasses } from './passes.js';
 import { createRenderTargets } from './render-targets.js';
@@ -8,17 +10,18 @@ import { createSimulation } from './simulation.js';
 const MAX_PIXELS = 2.1e6;
 const STATS_INTERVAL = 8; // frames
 
-export async function createRenderer(device, canvas) {
+export async function createRenderer(device, canvas, scene) {
   const { queue } = device;
   const context = canvas.getContext('webgpu');
   const format = navigator.gpu.getPreferredCanvasFormat();
   context.configure({ device, format, alphaMode: 'opaque' });
 
-  const shared = createSharedResources(device);
+  const shared = createSharedResources(device, scene);
   const { buffers } = shared;
-  const builder = createPassBuilder(device, shared.layout);
-  const passes = createRenderPasses(builder, format);
-  const simPasses = createSimPasses(builder);
+  const shaders = createShaders(scene);
+  const builder = createPassBuilder(device, shared.layout, shaders.common);
+  const passes = createRenderPasses(builder, shaders.render, format);
+  const simPasses = createSimPasses(builder, shaders.sim);
   await builder.ready();
 
   const simulation = createSimulation(device, builder, simPasses, buffers);
@@ -116,6 +119,12 @@ export async function createRenderer(device, canvas) {
     writeLogs({ logData, nodeData }) {
       queue.writeBuffer(buffers.logs, 0, logData);
       queue.writeBuffer(buffers.nodes, 0, nodeData);
+    },
+
+    // Replaces one group of primitives, for things that move
+    writeGroup(index, start, prims) {
+      queue.writeBuffer(buffers.primitives, start * 48, new Float32Array(prims.flatMap((p) => p.d)));
+      queue.writeBuffer(buffers.primitiveGroups, index * 32, new Float32Array(packGroup(prims, start)));
     },
 
     // Simulates and draws one frame. onStats receives per-log averages every few frames

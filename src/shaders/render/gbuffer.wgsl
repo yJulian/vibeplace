@@ -7,7 +7,7 @@ fn main(@builtin(global_invocation_id) g: vec3u) {
   }
   let ro = U.pos.xyz;
   let rd = camRay(vec2f(g.xy) + .5 + U.jit.xy);
-  let h = trace(ro, rd, true);
+  let h = foliage(ro, rd, trace(ro, rd, true));
   var s = surface(ro + rd * h.t, h);
   if (dot(s.n, rd) > -.02) {
     s.n = normalize(s.n - rd * (dot(s.n, rd) + .03));

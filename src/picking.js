@@ -31,34 +31,41 @@ function clearance(logs, point) {
   return distance;
 }
 
-function insideMasonry([x, y, z]) {
-  const ax = Math.abs(x);
-  return (
-    y < 0 ||
-    ax > 2.9 ||
-    z < -0.62 ||
-    (y < 0.215 && ax < 1.32 && z < 0.6) ||
-    (z < 0 && ax < 1.25 && (ax > 0.62 || Math.hypot(x, y + 0.261) > 1.281)) ||
-    (z < -0.45 && ax > 1.25)
-  );
-}
-
-// First hit of a ray on wood, in the fireplace or in the room
-export function pickWood(logs, origin, direction) {
+// First hit of a ray on wood. solid(point) tells what else is in the way
+export function pickWood(logs, solid, origin, direction) {
   let t = 0.15;
   for (let i = 0; i < 160; i++) {
     const point = origin.map((v, k) => v + direction[k] * t);
     const step = Math.min(0.1, clearance(logs, point));
     if (step < 0.004) return nearestSurface(logs, point);
-    if (insideMasonry(point)) return null;
+    if (solid(point)) return null;
     t += step;
   }
   return null;
 }
 
-// Where a ray crosses the fire, or null if it misses the firebox
-export function pickFire(origin, direction) {
-  const t = (-0.22 - origin[2]) / direction[2];
-  const [x, y] = origin.map((v, i) => v + direction[i] * t);
-  return t > 0 && Math.abs(x) < 0.56 && y > 0.2 && y < 1 ? [x, clamp(y, 0.28, 0.62), -0.25] : null;
+// The seat a ray hits first, leaving out the one that is taken
+export function pickSeat(seats, origin, direction, taken) {
+  let best = null;
+  let bestDistance = Infinity;
+  for (const seat of seats) {
+    const t = seat === taken ? Infinity : boxDistance(seat.bounds, origin, direction);
+    if (t < bestDistance) {
+      bestDistance = t;
+      best = seat;
+    }
+  }
+  return best;
+}
+
+function boxDistance({ lo, hi }, origin, direction) {
+  let enter = 0;
+  let leave = Infinity;
+  for (let i = 0; i < 3; i++) {
+    const a = (lo[i] - origin[i]) / direction[i];
+    const b = (hi[i] - origin[i]) / direction[i];
+    enter = Math.max(enter, Math.min(a, b));
+    leave = Math.min(leave, Math.max(a, b));
+  }
+  return enter < leave ? enter : Infinity;
 }

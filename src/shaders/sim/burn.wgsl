@@ -20,7 +20,12 @@ fn main(@builtin(global_invocation_id) g: vec3u) {
   var p: vec3f;
   var n = vec3f(0, 1, 0);
   if (bed) {
-    p = vec3f(-.40 + .80 * (f32(i) + .5) / f32(NA), .245, -.47 + .34 * (f32(j) + .5) / f32(NR));
+    p =
+      vec3f(
+        BED_LO.x + BED_SIZE.x * (f32(i) + .5) / f32(NA),
+        HEARTH + .025,
+        BED_LO.y + BED_SIZE.y * (f32(j) + .5) / f32(NR),
+      );
   } else {
     let l = logs[li];
     sl = i32(l.d.w);
@@ -43,16 +48,20 @@ fn main(@builtin(global_invocation_id) g: vec3u) {
     let m = nearLog(p + select(n * .018, vec3f(0, .06, 0), bed), .05, select(li, -1, bed));
     let lim = select(.034, .05, bed);
     if (m.z >= 0. && m.x < lim) {
+      let other = old[i32(m.z) * NC + i32(m.w)];
       q +=
-        select(.26, .12, bed) * smoothstep(lim, lim * .4, m.x) * max(old[i32(m.z) * NC + i32(m.w)].x - T, 0.);
+        select(.26, .12, bed)
+          * smoothstep(lim, lim * .4, m.x)
+          * max(other.x - T, 0.)
+          * (1. + 4. * clamp(-other.z, 0., 1.)); // soaked surfaces and firelighters burn hotter
     }
   }
-  if (!bed && p.y < .36) {
+  if (!bed && p.y < HEARTH + .14) {
     let b = bedUV(p);
     if (all(b > vec2f(0)) && all(b < vec2f(1))) {
       q +=
         .26
-          * smoothstep(.36, .26, p.y)
+          * smoothstep(HEARTH + .14, HEARTH + .04, p.y)
           * max(-n.y, 0.)
           * max(old[BED * NC + i32(b.x * f32(NA)) * NR + i32(b.y * f32(NR))].x - T, 0.);
     }
@@ -68,9 +77,20 @@ fn main(@builtin(global_invocation_id) g: vec3u) {
     let k = p - U.ign.xyz;
     q += 1.6 * U.ign.w * exp(-dot(k, k) * 420.);
   }
-  // Moisture delays, burning wood heats itself
-  q *= 1. - .72 * z.z;
-  z.z = max(z.z - dt * smoothstep(.08, .5, T) * .22, 0.);
+  // Spirit runs down from where it lands and soaks in
+  if (U.pour.w > 0.) {
+    let k = p - U.pour.xyz;
+    let e = exp(-dot(k.xz, k.xz) * 110.) * smoothstep(.05, .0, k.y) * smoothstep(-.30, -.05, k.y);
+    z.z = min(z.z, max(z.z - dt * U.pour.w * e * 3. * (.5 + .5 * n.y), -1.5));
+  }
+  // Moisture delays, soaked surfaces flash over. Burning wood heats itself
+  let soak = clamp(-z.z, 0., 1.);
+  q *= 1. - .72 * max(z.z, 0.) + 12. * soak;
+  if (z.z > 0.) {
+    z.z = max(z.z - dt * smoothstep(.08, .5, T) * .22, 0.);
+  } else {
+    z.z = min(z.z + dt * (.012 + .16 * smoothstep(.25, .5, T)), 0.);
+  }
   let fire = smoothstep(.42, .60, T) * smoothstep(0., .10, z.y);
   z.x = clamp(T + dt * (q + fire * .75 * max(1.05 - T, 0.) - (.075 + .10 * (1. - z.y)) * T), 0., 1.2);
   z.y = max(z.y - dt * fire * (.35 + .65 * U.fire.x) / BURNTIME, 0.);

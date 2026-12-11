@@ -1,10 +1,9 @@
 import { CELLS, MAX_LOGS, SPARKS } from '../constants.js';
-import { groups, prims, seededRandom } from '../room.js';
 
-export const UNIFORM_FLOATS = 80;
+export const UNIFORM_FLOATS = 88;
 const NOISE_SIZE = 32;
 
-function createNoise(device) {
+function createNoise(device, random) {
   const size = [NOISE_SIZE, NOISE_SIZE, NOISE_SIZE];
   const texture = device.createTexture({
     size,
@@ -14,7 +13,7 @@ function createNoise(device) {
   });
   device.queue.writeTexture(
     { texture },
-    new Uint8Array(NOISE_SIZE ** 3 * 4).map(() => seededRandom() * 256),
+    new Uint8Array(NOISE_SIZE ** 3 * 4).map(() => random() * 256),
     { bytesPerRow: NOISE_SIZE * 4, rowsPerImage: NOISE_SIZE },
     size,
   );
@@ -22,7 +21,8 @@ function createNoise(device) {
 }
 
 // Buffers of the whole app and bind group 0, which every pass shares (see shaders/common.wgsl)
-export function createSharedResources(device) {
+export function createSharedResources(device, scene) {
+  const { prims, groups, random } = scene.geometry;
   const { UNIFORM, STORAGE, COPY_SRC, COPY_DST, MAP_READ } = GPUBufferUsage;
   const createBuffer = (data, usage) => {
     const buffer = device.createBuffer({ size: data.byteLength, usage: usage | COPY_DST });
@@ -34,10 +34,12 @@ export function createSharedResources(device) {
   const primitiveGroups = createBuffer(new Float32Array(groups.flat()), STORAGE);
   // Intensities, initial positions of the four light clusters, then accumulators and samples
   const lightData = new Float32Array(4 + 4 * 4 + 16 + 128);
-  lightData.set([-0.2, 0.5, -0.2, 0, 0.2, 0.5, -0.2, 0, 0, 0.5, -0.3, 0, 0, 0.75, -0.3, 0], 4);
+  const [x, y, z] = scene.fire.center;
+  lightData.set([x - 0.2, y + 0.08, z + 0.05, 0, x + 0.2, y + 0.08, z + 0.05, 0], 4);
+  lightData.set([x, y + 0.08, z - 0.05, 0, x, y + 0.33, z - 0.05, 0], 12);
   const lights = createBuffer(lightData, STORAGE);
   const sparks = createBuffer(new Float32Array(SPARKS * 8), STORAGE);
-  const noise = createNoise(device);
+  const noise = createNoise(device, random);
 
   const logs = createBuffer(new Float32Array(MAX_LOGS * 16), STORAGE);
   const nodes = createBuffer(new Float32Array(MAX_LOGS * 16), STORAGE);
@@ -87,6 +89,18 @@ export function createSharedResources(device) {
   return {
     layout,
     bindGroup,
-    buffers: { uniforms, lights, sparks, logs, nodes, cells, previousCells, stats, statsReadback },
+    buffers: {
+      uniforms,
+      primitives,
+      primitiveGroups,
+      lights,
+      sparks,
+      logs,
+      nodes,
+      cells,
+      previousCells,
+      stats,
+      statsReadback,
+    },
   };
 }

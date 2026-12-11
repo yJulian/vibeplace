@@ -1,31 +1,122 @@
 import { clamp, cross, dot, sub } from './vector.js';
 
-const LIMITS = { yaw: 0.72, minPitch: -0.1, maxPitch: 0.62, minDistance: 1, maxDistance: 3.9 };
+const SIT_TIME = 1.7; // seconds to sit down or stand up
+const SEATED = { minPitch: -1.1, maxPitch: 1.4, minFov: 0.35, maxFov: 1.15 };
 
-// Orbit camera that eases towards its goal
-export function createCamera() {
-  const current = { yaw: -0.16, pitch: 0.085, distance: 3.5 };
+const mix = (a, b, k) => a + (b - a) * k;
+const wrapAngle = (a) => a - 2 * Math.PI * Math.round(a / (2 * Math.PI));
+const normalize = (v) => {
+  const length = Math.hypot(...v);
+  return v.map((x) => x / length);
+};
+const yawOf = ([x, , z]) => Math.atan2(-x, -z);
+const pitchOf = ([x, y, z]) => Math.atan2(y, Math.hypot(x, z));
+
+// Orbits the fire, or looks around from a seat. Both ease towards their goal.
+// config: start and limits of the orbit, near and far = orbit center when zoomed in and out
+export function createCamera({ start, limits, near, far }) {
+  const current = { ...start, lookYaw: 0, lookPitch: 0, fov: 1 };
   const goal = { ...current };
   // tan = tangent of half the vertical field of view
   const view = { position: [0, 0, 0], right: [1, 0, 0], up: [0, 1, 0], forward: [0, 0, -1], tan: 0.4 };
+  let seat = null;
+  let pose = null; // as a direction and distance from the fire, so that the way to a seat leads around it
+  let from = null; // pose at the start of a transition
+  let progress = 1;
+
+  function poseAt(position, forward, tan) {
+    const [x, y, z] = sub(position, far);
+    return {
+      angle: Math.atan2(x, z),
+      radius: Math.hypot(x, z),
+      height: y,
+      yaw: yawOf(forward),
+      pitch: pitchOf(forward),
+      tan,
+    };
+  }
+
+  function orbitPose(aspect) {
+    const { yaw, pitch, distance } = current;
+    const horizontal = Math.cos(pitch);
+    const zoomedOut = (distance - limits.minDistance) / (limits.maxDistance - limits.minDistance);
+    const target = near.map((v, i) => mix(v, far[i], zoomedOut));
+    const position = [
+      target[0] + Math.sin(yaw) * horizontal * distance,
+      Math.max(limits.minHeight, target[1] + Math.sin(pitch) * distance),
+      target[2] + Math.cos(yaw) * horizontal * distance,
+    ];
+    return poseAt(position, sub(target, position), Math.max(0.385, 0.31 / aspect));
+  }
+
+  function seatedPose(aspect) {
+    const towardsFire = sub(seat.target, seat.position);
+    return {
+      ...poseAt(seat.position, towardsFire, Math.max(0.46, 0.36 / aspect) * current.fov),
+      yaw: yawOf(towardsFire) + current.lookYaw,
+      pitch: clamp(pitchOf(towardsFire) + current.lookPitch, SEATED.minPitch, SEATED.maxPitch),
+    };
+  }
+
+  // Part of the way from the last pose to the current goal
+  function blend(to) {
+    const k = progress * progress * (3 - 2 * progress);
+    const turn = (key) => from[key] + wrapAngle(to[key] - from[key]) * k;
+    return {
+      angle: turn('angle'),
+      radius: mix(from.radius, to.radius, k),
+      height: mix(from.height, to.height, k) + 0.22 * Math.sin(Math.PI * k),
+      yaw: turn('yaw'),
+      pitch: mix(from.pitch, to.pitch, k),
+      tan: mix(from.tan, to.tan, k),
+    };
+  }
+
+  function applyPose() {
+    const { angle, radius, height, yaw, pitch } = pose;
+    view.position = [far[0] + Math.sin(angle) * radius, far[1] + height, far[2] + Math.cos(angle) * radius];
+    view.forward = [-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)];
+    view.right = normalize([-view.forward[2], 0, view.forward[0]]);
+    view.up = cross(view.right, view.forward);
+    view.tan = pose.tan;
+  }
 
   return {
     view,
 
+    get seat() {
+      return seat;
+    },
+
+    // Takes a seat of the scene, or stands up without one
+    sit(nextSeat = null) {
+      if (nextSeat === seat) return;
+      seat = nextSeat;
+      from = pose;
+      progress = from ? 0 : 1;
+      for (const state of [current, goal]) Object.assign(state, { lookYaw: 0, lookPitch: 0, fov: 1 });
+    },
+
     orbit(yaw, pitch) {
-      goal.yaw = clamp(goal.yaw + yaw, -LIMITS.yaw, LIMITS.yaw);
-      goal.pitch = clamp(goal.pitch + pitch, LIMITS.minPitch, LIMITS.maxPitch);
+      if (seat) {
+        goal.lookYaw = clamp(goal.lookYaw - yaw, -seat.turn, seat.turn);
+        goal.lookPitch = clamp(goal.lookPitch + pitch, -1.2, 1.8);
+        return;
+      }
+      goal.yaw = clamp(goal.yaw + yaw, -limits.yaw, limits.yaw);
+      goal.pitch = clamp(goal.pitch + pitch, limits.minPitch, limits.maxPitch);
     },
 
     zoom(factor) {
-      goal.distance = clamp(goal.distance * factor, LIMITS.minDistance, LIMITS.maxDistance);
+      if (seat) goal.fov = clamp(goal.fov * factor, SEATED.minFov, SEATED.maxFov);
+      else goal.distance = clamp(goal.distance * factor, limits.minDistance, limits.maxDistance);
     },
 
     // Returns whether the camera is still moving
     update(dt, aspect) {
       const ease = 1 - Math.exp(-dt * 9);
       let moving = false;
-      for (const key of ['yaw', 'pitch', 'distance']) {
+      for (const key of Object.keys(goal)) {
         const step = (goal[key] - current[key]) * ease;
         if (Math.abs(step) < 2e-5) current[key] = goal[key];
         else {
@@ -33,23 +124,13 @@ export function createCamera() {
           moving = true;
         }
       }
-      const { yaw, pitch, distance } = current;
-      const horizontal = Math.cos(pitch);
-      const far = (distance - LIMITS.minDistance) / (LIMITS.maxDistance - LIMITS.minDistance);
-      const target = [0, 0.6 + 0.2 * far, -0.12 * (1 - far)];
-      view.position = [
-        target[0] + Math.sin(yaw) * horizontal * distance,
-        Math.max(0.12, target[1] + Math.sin(pitch) * distance),
-        target[2] + Math.cos(yaw) * horizontal * distance,
-      ];
-      const toTarget = sub(target, view.position);
-      const length = Math.hypot(...toTarget);
-      view.forward = toTarget.map((v) => v / length);
-      const side = [-view.forward[2], 0, view.forward[0]];
-      const sideLength = Math.hypot(...side);
-      view.right = side.map((v) => v / sideLength);
-      view.up = cross(view.right, view.forward);
-      view.tan = Math.max(0.385, 0.31 / aspect);
+      pose = seat ? seatedPose(aspect) : orbitPose(aspect);
+      if (progress < 1) {
+        progress = Math.min(1, progress + dt / SIT_TIME);
+        pose = blend(pose);
+        moving = true;
+      }
+      applyPose();
       return moving;
     },
 

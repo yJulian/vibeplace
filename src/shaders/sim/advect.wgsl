@@ -28,12 +28,12 @@ fn main(@builtin(global_invocation_id) g: vec3u) {
     v = vec3f(0);
     s = vec4f(0, 0, 0, 1);
   }
-  if (masonry(p)) {
+  if (solid(p)) {
     textureStore(oV, g, vec4f(0));
     textureStore(oS, g, vec4f(0, 0, 0, 1));
     return;
   }
-  let inside = p.z < .02 && abs(p.x) < .63;
+  let inside = inFire(p);
   let str = U.fire.x;
   let air = str * select(max(U.par.w, 2.), U.par.w, inside); // the more wood burns, the less air each log gets
   let ld = textureLoad(sol, c, 0);
@@ -47,16 +47,21 @@ fn main(@builtin(global_invocation_id) g: vec3u) {
   if (ld.z >= 0. && d < SH) {
     let z = st[i32(ld.z) * NC + i32(ld.w)];
     let sh = smoothstep(SH, .22 * SH, d) * step(-.5 * SH, d);
-    let gas = smoothstep(.42, .66, z.x) * sqrt(z.y) * (1. - .8 * z.z); // pyrolysis: hot, dry wood releases gas
-    s.z += dt * sh * gas * PYRO * (.026 / SH) * air * top * mix(.04, 1.2, gate);
+    let soak = clamp(-z.z, 0., 1.);
+    // Pyrolysis: hot, dry wood releases gas. Spirit evaporates long before that
+    let gas =
+      mix(smoothstep(.42, .66, z.x), .08 + 3. * smoothstep(.12, .45, z.x), soak)
+        * sqrt(z.y)
+        * (1. - .8 * max(z.z, 0.));
+    s.z += dt * sh * gas * GAS * PYRO * (.026 / SH) * air * top * mix(.04, 1.2, gate);
     s.x = max(s.x, sh * smoothstep(.36, .75, z.x) * .40);
   }
   let bu = bedUV(p);
-  let by = smoothstep(.055, .012, p.y - .22);
+  let by = smoothstep(.055, .012, p.y - HEARTH);
   if (by > 0. && all(bu > vec2f(0)) && all(bu < vec2f(1))) {
     let z = st[BED * NC + i32(bu.x * f32(NA)) * NR + i32(bu.y * f32(NR))];
     let e = smoothstep(1.05, .6, length(bu * 2. - 1.));
-    s.z += dt * by * e * smoothstep(.42, .8, z.x) * sqrt(z.y) * PYRO * .42 * air * gate;
+    s.z += dt * by * e * smoothstep(.42, .8, z.x) * sqrt(z.y) * GAS * PYRO * .42 * air * gate;
     s.x = max(s.x, by * e * smoothstep(.36, .8, z.x) * .40);
   }
   if (U.ign.w > 0.) {
@@ -64,6 +69,10 @@ fn main(@builtin(global_invocation_id) g: vec3u) {
     let e = exp(-dot(k, k) / (hx * hx * 4. + .0003)) * U.ign.w;
     s.z += dt * e * 16.;
     s.x = max(s.x, e * .6);
+  }
+  if (U.pour.w > 0.) {
+    let k = p - U.pour.xyz;
+    s.z += dt * U.pour.w * 13. * exp(-dot(k, k) / (hx * hx * 4. + .0016));
   }
   let R = min(min(s.z, s.w * .8), s.z * dt * BURN * smoothstep(.14, .30, s.x)); // the reaction needs gas, oxygen and ignition temperature
   s.z = (s.z - R) * exp(-dt * .5);
@@ -90,13 +99,7 @@ fn main(@builtin(global_invocation_id) g: vec3u) {
   let tn = nz(p * vec3f(15., 9., 15.) - vec3f(0, t * 6., t)).xyz - .5;
   v += tn * dt * (7. + 16. * U.fire.y) * smoothstep(.04, .4, s.x);
   let gust = (nz(vec3f(t * .9, 2., 5.)).x - .5) * 2.6 + (nz(vec3f(t * 2.7, 8., 1.)).y - .5) * 1.4;
-  v.x += dt * gust * U.fire.y * 9.;
-  if (p.z < .3 && abs(p.x) < .75) {
-    v.z -= dt * (.5 * s.x + abs(gust) * U.fire.y * 1.5);
-  }
-  if (inside) {
-    v.x -= dt * p.x * 2.2 * smoothstep(.48, 1.15, p.y);
-  } // chimney draft
+  v += dt * draft(p, s, gust);
   if (U.poke.w > 0.) {
     let k = p - U.poke.xyz;
     v += (normalize(k + 1e-4) * .8 + vec3f(0, 1.3, 0)) * exp(-dot(k, k) * 90.) * U.poke.w;

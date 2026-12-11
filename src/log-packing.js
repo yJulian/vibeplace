@@ -42,7 +42,10 @@ export function packLogs(logs) {
     if (items.length <= 3) {
       leaf = logCount * 8 + items.length;
       for (const { log, a, b } of items)
-        logData.set([...a, log.r, ...b, 0, log.seed, 0, 0, 0, ...log.ref, log.slot], 16 * logCount++);
+        logData.set(
+          [...a, log.r, ...b, 0, log.seed, log.firelighter ? 1 : 0, 0, 0, ...log.ref, log.slot],
+          16 * logCount++,
+        );
     } else {
       const extent = centerHi.map((v, k) => v - centerLo[k]);
       const axis = extent.indexOf(Math.max(...extent));

@@ -37,7 +37,7 @@ canvas {
 canvas.drag {
   cursor: grabbing;
 }
-canvas.fire {
+canvas.usable {
   cursor: pointer;
 }
 canvas.pick {
@@ -91,7 +91,7 @@ header p {
   bottom: max(16px, env(safe-area-inset-bottom));
   translate: -50% 0;
   width: max-content;
-  max-width: calc(100% - 24px);
+  max-width: min(100% - 24px, 900px);
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
@@ -102,18 +102,43 @@ header p {
   border: 1px solid var(--edge);
   border-radius: 6px;
 }
+#scenes {
+  position: fixed;
+  right: 24px;
+  top: 20px;
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  background: rgb(19 13 10/0.84);
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+}
+#scenes button {
+  min-height: 36px;
+  background: none;
+  border-color: transparent;
+}
+#scenes button:hover {
+  background: #3d291e;
+}
+#scenes button[aria-pressed='true'] {
+  background: #3d291e;
+  border-color: var(--glow);
+}
 header,
+#scenes,
 #controls {
   transition: opacity 0.5s;
 }
 body.idle header,
+body.idle #scenes,
 body.idle #controls {
   opacity: 0;
 }
-body.idle #controls:not(:focus-within) {
+body.idle :is(#scenes, #controls):not(:focus-within) {
   pointer-events: none;
 }
-body.idle #controls:focus-within {
+body.idle :is(#scenes, #controls):focus-within {
   opacity: 1;
 }
 body.idle canvas {
@@ -242,6 +267,18 @@ button[aria-pressed='true'] {
     left: 16px;
     top: 12px;
   }
+  #scenes {
+    right: 12px;
+    top: 12px;
+    gap: 0;
+  }
+  #scenes button {
+    padding: 0 8px;
+    font-size: 14px;
+  }
+  header p {
+    margin-top: 14px;
+  }
   #controls {
     left: 12px;
     right: 12px;
@@ -257,15 +294,13 @@ button[aria-pressed='true'] {
   .buttons {
     flex: 1 0 100%;
     display: grid;
-    grid-template-columns: 1fr 1fr;
-  }
-  #add-wood {
-    grid-column: 1/-1;
+    grid-template-columns: 1fr 1fr 1fr;
+    gap: 6px;
   }
   input[type='range'] {
     width: 100%;
   }
   button {
-    padding: 0 12px;
+    padding: 0 6px;
   }
 }

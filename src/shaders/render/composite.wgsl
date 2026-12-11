@@ -4,7 +4,7 @@
 fn fs(i: VO) -> @location(0) vec4f {
   let rd = camRay(i.p.xy);
   var uv = i.uv;
-  let t = (-.16 - U.pos.z) / rd.z;
+  let t = dot(FIRE_CENTER - U.pos.xyz, U.F.xyz) / dot(rd, U.F.xyz); // plane through the fire that faces the camera
   let p = U.pos.xyz + rd * t;
   let u = (p - U.d0.xyz) / U.d1.xyz; // heat haze
   if (t > 0. && all(u.xy > vec2f(0)) && all(u.xy < vec2f(1))) {

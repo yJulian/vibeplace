@@ -14,58 +14,6 @@ fn glow(p: vec3f, k: f32) -> vec3f {
   return mix(vec3f(1., .08, .006), vec3f(1., .36, .07), smoothstep(.25, 1., h)) * e * 5.;
 }
 
-fn window_(p: vec2f, rd: vec3f) -> vec3f {
-  let t = U.tm.x;
-  let d = rd.xy / max(-rd.z, .2);
-  let s = p + d * 9.;
-  var c = mix(vec3f(.050, .085, .17), vec3f(.012, .026, .075), smoothstep(0., 6., s.y));
-  let mq = length(p + d * 1.6 - vec2f(2.45, 2.20));
-  c += vec3f(.22, .30, .46) * exp(-mq * 1.6) * .35;
-  for (var i = 0.; i < 3.; i += 1.) {
-    let z = 12. - i * 3.5;
-    let q = p + d * z;
-    let w = 1.6 - i * .25;
-    let id = floor(q.x / w);
-    let r = h21(vec2f(id, i * 7. + 2.));
-    let x = (fract(q.x / w) - .5) * w + (r - .5) * .5;
-    let H = 2.2 - i * .65 + r * 1.7;
-    let y = (H - q.y) / H;
-    let k = fract(y * 8. + r + 2.2 * abs(x));
-    let saw = .13 * k * k + .03 * nz(vec3f(q * 9., i)).x;
-    let tree = step(abs(x), (y * .40 + saw * min(y * 4., 1.)) * .60) * step(0., y);
-    let sn = smoothstep(.25, .0, k) * smoothstep(.35, .65, nz(vec3f(q * 6., i + 4.)).x);
-    c =
-      mix(
-        c,
-        mix(vec3f(.020, .036, .062), vec3f(.010, .018, .030), i * .5) + vec3f(.035, .055, .09) * sn,
-        tree,
-      );
-  }
-  c =
-    mix(
-      c,
-      vec3f(.075, .115, .20),
-      smoothstep(.06, -.06, (p + d * 6.).y - .15 - .15 * nz(vec3f(p.x * 2., 0, 0)).x),
-    );
-  for (var i = 0.; i < 4.; i += 1.) {
-    let z = 1. + i * 1.4;
-    var q = (p + d * z) * (5. - i * .4);
-    q.y += t * (1.1 - .12 * i) * 2.;
-    q.x += sin(t * .5 + i * 2. + q.y * .4) * .5;
-    let id = floor(q);
-    let r = rnd3(vec3u(vec3i(vec2i(id) + 900, i32(i))));
-    let f = fract(q) - .25 - .5 * r.xy;
-    c += vec3f(.22, .27, .36) * smoothstep(.055, .015, length(f)) * step(.42, r.z);
-  }
-  let frost =
-    smoothstep(
-      .16,
-      .0,
-      min(p.y - WLO.y, min(p.x - WLO.x, WHI.x - p.x)) + .12 * fbm(vec3f(p * 24., 0.)) - .02,
-    );
-  return (c + vec3f(.05, .075, .12) * frost) * (.25 + 1.6 * U.fire.w);
-}
-
 fn ggx(n: vec3f, v: vec3f, l: vec3f, r: f32) -> f32 {
   let h = normalize(v + l);
   let a = r * r;
@@ -86,8 +34,8 @@ fn fs(i: VO) -> @location(0) vec4f {
   let t = bitcast<f32>(g.x);
   let rd = camRay(vec2f(px) + .5 + U.jit.xy);
   let p = U.pos.xyz + rd * t;
-  if (m == M_WIN) {
-    return vec4f(window_(p.xy, rd), 1);
+  if (m == M_SKY) {
+    return vec4f(sky(p, rd), 1);
   }
   let n = octD(unpack2x16snorm(g.y));
   let ar = unpack4x8unorm(g.z);
@@ -100,7 +48,7 @@ fn fs(i: VO) -> @location(0) vec4f {
   for (var k = 0; k < 4; k++) {
     near[k] = mix(.026, 1., smoothstep(.27, 1.4, distance(p, lights.P[k].xyz)));
   }
-  let I = lights.I * near;
+  let I = lights.I * near * FIRELIGHT;
   let Is = dot(I, vec4f(.25));
   let metal = m == M_BRASS;
   let dif = select(alb, vec3f(0), metal);
@@ -171,12 +119,12 @@ fn fs(i: VO) -> @location(0) vec4f {
     let hot = smoothstep(.28, .95, z.x);
     c += glow(p + 3., 1.62 * (.9 + .3 * U.misc.w) * hot * (1.02 - .34 * n.y)) * .6;
   }
-  if (m == M_FBOX && n.y > .5) {
+  if (m == M_HEARTH && n.y > .5) {
     let u = bedUV(p);
     if (all(u > vec2f(-.06)) && all(u < vec2f(1.06))) {
       let e = smoothstep(1.05, .55, length(u * 2. - 1.));
       c += glow(p * 1.7 + 9., 1.35 * e * smoothstep(.28, .95, bedState(p).x) * (.9 + .5 * U.misc.w)) * .45;
     }
   }
-  return vec4f(min(c, vec3f(40)), 1);
+  return vec4f(atmosphere(min(c, vec3f(40)), rd, t), 1);
 }

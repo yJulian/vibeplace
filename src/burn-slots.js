@@ -2,9 +2,9 @@ import { CELLS, MAX_LOGS } from './constants.js';
 import { dot } from './vector.js';
 
 // Fresh surface cells: temperature, fuel, moisture, char
-export function freshCells(moisture) {
+export function freshCells(moisture, fuel = 1) {
   const cells = new Float32Array(CELLS * 4);
-  for (let i = 0; i < CELLS; i++) cells.set([0, 1, moisture * (0.7 + 0.6 * Math.random()), 0], i * 4);
+  for (let i = 0; i < CELLS; i++) cells.set([0, fuel, moisture * (0.7 + 0.6 * Math.random()), 0], i * 4);
   return cells;
 }
 
@@ -35,7 +35,8 @@ export function createBurnSlots(writeCells) {
         log.slot = free.pop();
         log.born = frame;
         owners.set(log, log.slot);
-        writeCells(log.slot, freshCells(log.base ? 0.25 : 0.45));
+        // Negative moisture: the wax in a firelighter
+        writeCells(log.slot, log.firelighter ? freshCells(-9, 0.45) : freshCells(log.base ? 0.25 : 0.45));
       }
       updateReference(log);
     }

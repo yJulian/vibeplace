@@ -34,13 +34,16 @@ fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VO {
   let L = length(A - B);
   let dir = select(vec2f(0, 1), (A - B) / max(L, 1e-6), L > 1e-5);
   let per = vec2f(-dir.y, dir.x);
-  let w = max((.0011 + .0011 * s.v.w) / (a.z * U.misc.y), 1.1 * U.res.w);
+  let w = max((.0011 + .0011 * abs(s.v.w)) / (a.z * U.misc.y), 1.1 * U.res.w);
   let c = (A + B) * .5 + dir * q.y * (L * .5 + w) + per * q.x * w;
   let f = clamp(s.p.w, 0., 1.);
   o.p = vec4f(c / asp, .5, 1);
   o.q = q;
   o.d = length(s.p.xyz - U.pos.xyz);
   o.c = mix(vec3f(1., .12, .01), vec3f(1., .50, .14), f) * f * (6. + 10. * s.v.w);
+  if (s.v.w < 0.) {
+    o.c = vec3f(.45, .55, .75) * (.12 + .5 * min(U.par.y, 1.)); // spirit glints in the firelight
+  }
   return o;
 }
 

@@ -29,9 +29,17 @@ fn fs(i: VO) -> @location(0) vec4f {
     if (d < .001 && s.y < .01) {
       continue;
     }
-    let fade = smoothstep(1., .86, u.y) * smoothstep(0., .05, 1. - u.z);
+    var fade = smoothstep(1., .86, u.y) * smoothstep(0., .05, 1. - u.z);
+    if (OPEN_AIR) {
+      fade *= smoothstep(0., .05, min(u.z, min(u.x, 1. - u.x)));
+    }
     var c = flameCol(y) * d * FLAME;
-    c += vec3f(.05, .16, 1.) * smoothstep(.55, .8, y) * smoothstep(.16, .02, p.y - .22) * step(.2, p.y) * .35; // bluish flame base
+    c +=
+      vec3f(.05, .16, 1.)
+        * smoothstep(.55, .8, y)
+        * smoothstep(.16, .02, p.y - HEARTH)
+        * step(HEARTH - .02, p.y)
+        * .35; // bluish flame base
     e += T * c * st * fade;
     T *= exp(-(d * 7. + s.y * .5) * st * fade);
   }

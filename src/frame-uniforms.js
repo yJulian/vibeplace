@@ -1,6 +1,5 @@
 import { UNIFORM_FLOATS } from './gpu/shared-resources.js';
 import { sub } from './vector.js';
-import { wood } from './wood.js';
 
 const JITTER_LENGTH = 16;
 
@@ -34,6 +33,7 @@ export function createFrameUniforms() {
     view,
     cameraMoving,
     fire,
+    bottle,
     flames,
     settings,
     width,
@@ -65,10 +65,12 @@ export function createFrameUniforms() {
       ...[flames, settings.draft, sparkRate, settings.moonlight],
       ...[...impulse.point, impulse.strength],
       ...[fire.nodeCount, view.tan, width / height, fire.boost],
-      ...[wood.list.length, fire.ember, extinguishing ? 1 : 0, airPerLog],
+      ...[fire.wood.list.length, fire.ember, extinguishing ? 1 : 0, airPerLog],
       ...[...ignition.point, ignitionStrength],
       ...bounds,
       ...(previousVolume ?? bounds),
+      ...[...bottle.target, bottle.flow],
+      ...[...bottle.mouth, 0],
     ]);
     data[3] = fire.burning; // fourth component of the camera position
     previousCamera = camera;

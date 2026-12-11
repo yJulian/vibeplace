@@ -25,21 +25,6 @@ fn fireE(p: vec3f, n: vec3f, k: u32, r: vec3f) -> f32 {
   return e;
 }
 
-fn moonE(p: vec3f, n: vec3f, r: vec2f) -> f32 {
-  let q = vec3f(mix(WLO, WHI, r), WZ + .004);
-  let d = q - p;
-  let L = length(d);
-  let w = d / L;
-  let e = max(dot(n, w), 0.) * max(-w.z, 0.) * 1.0 / max(L * L, .03);
-  if (e <= 1e-6) {
-    return 0.;
-  }
-  if (occl(p, w, L - .01, 0.)) {
-    return 0.;
-  }
-  return e;
-}
-
 fn cosDir(n: vec3f, r: vec2f) -> vec3f {
   let z = r.x * 2. - 1.;
   let a = r.y * 2. * PI;
@@ -55,7 +40,7 @@ fn main(@builtin(global_invocation_id) g: vec3u) {
   let gb = textureLoad(gb0, px, 0);
   let m = gb.w & 255u;
   let t = bitcast<f32>(gb.x);
-  if (m == M_WIN) {
+  if (m == M_SKY) {
     textureStore(oA, g.xy, vec4f(0));
     textureStore(oB, g.xy, vec4f(0));
     textureStore(oC, g.xy, vec4f(0));
@@ -100,8 +85,8 @@ fn main(@builtin(global_invocation_id) g: vec3u) {
         let wp = U.pPos.xyz + prevRay(vec2f(q) + .5 + U.jit.zw) * pt;
         let dv = wp - hp;
         if
-          (abs(dot(dv, n)) > .006 + .006 * t
-            || dot(dv, dv) > .0004 + .0003 * t * t
+          (abs(dot(dv, n)) > select(.006, .12, m == M_GRASS) + .006 * t
+            || dot(dv, dv) > select(.0004, .02, m == M_GRASS) + .0003 * t * t
             || dot(n, octD(unpack2x16snorm(pg.y))) < .55)
         {
           continue;
@@ -148,7 +133,7 @@ fn main(@builtin(global_invocation_id) g: vec3u) {
   let a2 = 1. / (N * .5 + 1.);
   if (((fr >> 2u) + g.x + g.y) % 2u == 0u || N < .5) {
     var v = 0.;
-    if (h.m != M_WIN) {
+    if (h.m != M_SKY) {
       let I = lights.I;
       let z = r1.z * (I.x + I.y + I.z + I.w);
       var kk = 3u;
@@ -165,8 +150,10 @@ fn main(@builtin(global_invocation_id) g: vec3u) {
   }
   if (((fr >> 2u) + g.x + g.y) % 2u == 1u || N < .5) {
     var v = vec3f(moonE(p, n, r0.xy));
-    if (h.m != M_WIN) {
+    if (h.m != M_SKY) {
       v += alb * moonE(qp, qn, r2.xy);
+    } else {
+      v += SKY_FILL;
     }
     C = vec4f(mix(C.xyz, v, a2), 0.);
   }

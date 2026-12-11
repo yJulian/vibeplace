@@ -4,50 +4,57 @@ import { packLogs } from './log-packing.js';
 import { nearestSurface } from './picking.js';
 import { createSimulationVolume } from './simulation-volume.js';
 import { sound } from './sound.js';
-import { wood } from './wood.js';
+import { createWood } from './wood.js';
 
-const STORAGE_KEY = 'vibeplace-ignition-point';
-
-function loadIgnitionPoint() {
+function loadIgnitionPoint(key, fallback) {
   try {
-    const point = JSON.parse(localStorage.getItem(STORAGE_KEY));
+    const point = JSON.parse(localStorage.getItem(key));
     if (Array.isArray(point) && point.length === 3 && point.every(Number.isFinite)) return point;
   } catch {
     // Storage may be blocked, use the default
   }
-  return [-0.24, 0.41, -0.14];
+  return fallback;
 }
 
-function saveIgnitionPoint(point) {
+function saveIgnitionPoint(key, point) {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(point));
+    localStorage.setItem(key, JSON.stringify(point));
   } catch {
     // Storage may be blocked, the choice is then simply not remembered
   }
 }
 
+const isLog = (log) => !log.firelighter;
+
 // State of the fire on the CPU: connects the wood physics with the burn simulation on the GPU.
 // onLit and onBurnedDown report when the fire has caught or gone out by itself.
-export function createFire(renderer, { onLit, onBurnedDown }) {
-  const volume = createSimulationVolume();
+export function createFire(scene, renderer, { onLit, onBurnedDown }) {
+  const { center, front, defaultIgnition } = scene.fire;
+  const storageKey = `vibeplace-ignition-point-${scene.id}`;
+  const wood = createWood(scene.physics);
+  const volume = createSimulationVolume(scene.fire);
   const assignSlots = createBurnSlots(renderer.writeCells);
-  let ignitionPoint = loadIgnitionPoint();
+  let ignitionPoint = loadIgnitionPoint(storageKey, defaultIgnition);
   let lit = false;
   let woodChanged = false;
   let lastUpload = 0;
   let lastRefill = 0;
+  let queued = 0; // logs of an armful still to come
+  let nextLog = 0;
+  let nextFlare = 0;
 
   const fire = {
+    wood,
     volume,
     ember: 0, // glow of logs and ember bed, 0 to 1.6
-    burning: 0, // burning logs inside the firebox
+    burning: 0, // burning logs inside the fireplace or campfire
     load: 0, // everything that burns and competes for air
     boost: 0, // extra ember glow after stirring
     burst: 0, // extra sparks
     settle: 0, // frames until the lighting may accumulate again
     quench: 0, // seconds left of extinguishing
     ignition: { time: 0, point: [0, 0, 0] },
-    impulse: { point: [0, 0.42, -0.25], strength: 0 },
+    impulse: { point: center, strength: 0 },
     awaitingIgnition: false,
     nodeCount: 0,
     solidsChanged: true,
@@ -57,6 +64,24 @@ export function createFire(renderer, { onLit, onBurnedDown }) {
       fire.boost = Math.min(1.4, fire.boost + 1.1 * strength);
       fire.burst = Math.max(fire.burst, 1.2 * strength);
       sound.poke(strength);
+    },
+
+    stir() {
+      fire.poke([center[0] + (Math.random() - 0.5) * 0.4, center[1], center[2]], 1.1);
+    },
+
+    // Several logs, one right after the other
+    addArmful(count = 8) {
+      queued += count;
+    },
+
+    // Spirit meets fire
+    flareUp(time) {
+      if (fire.ember < 0.08 || time < nextFlare) return;
+      nextFlare = time + 0.7;
+      fire.boost = Math.min(1.4, fire.boost + 0.5);
+      fire.burst = Math.max(fire.burst, 0.5);
+      sound.whoosh();
     },
 
     // Puts the fire out, stacks fresh wood if needed and waits for ignite()
@@ -74,7 +99,7 @@ export function createFire(renderer, { onLit, onBurnedDown }) {
     ignite(point) {
       if (point) {
         ignitionPoint = point;
-        saveIgnitionPoint(point);
+        saveIgnitionPoint(storageKey, point);
       }
       fire.awaitingIgnition = false;
       fire.ignition = { time: 2.6, point: nearestSurface(wood.list, ignitionPoint) || ignitionPoint };
@@ -82,6 +107,7 @@ export function createFire(renderer, { onLit, onBurnedDown }) {
     },
 
     tidyUp() {
+      queued = 0;
       wood.clear();
       woodChanged = true;
     },
@@ -114,8 +140,9 @@ export function createFire(renderer, { onLit, onBurnedDown }) {
           log.fuel = stats[log.slot * 4];
           log.hot = stats[log.slot * 4 + 2];
           log.warm = stats[log.slot * 4 + 3];
-          if (wood.inside(log)) inside += log.hot * 0.55;
-          else outside += log.hot * 0.55;
+          const glow = log.hot * (log.firelighter ? 0.15 : 0.55);
+          if (wood.inside(log)) inside += glow;
+          else outside += glow;
         }
       const total = stats[EMBER_BED * 4 + 2] * 0.8 + inside + outside;
       fire.burning += (inside - fire.burning) * 0.3;
@@ -125,24 +152,31 @@ export function createFire(renderer, { onLit, onBurnedDown }) {
   };
 
   function restock() {
-    const usable = wood.list.filter((log) => wood.inside(log) && log.fuel > 0.3).length;
-    if (!wood.list.some(wood.inside)) wood.stack();
+    const usable = wood.list.filter((log) => isLog(log) && wood.inside(log) && log.fuel > 0.3).length;
+    if (!wood.list.some((log) => isLog(log) && wood.inside(log))) wood.stack();
     else for (let i = usable; i < 3; i++) wood.add();
     woodChanged = true;
   }
 
   function updateWood(dt, time, frame) {
+    if (queued && time > nextLog) {
+      queued--;
+      nextLog = time + 0.09;
+      wood.add();
+    }
     const events = wood.update(dt);
     if (events.knock) sound.knock(events.knock);
     if (events.landed && fire.boost < 1 && fire.ember > 0.1) {
       const [x, y, z] = events.landed.a.map((v, i) => (v + events.landed.b[i]) / 2);
-      fire.poke([x, Math.min(0.8, y), Math.min(-0.12, z)], 0.55);
+      fire.poke([x, Math.min(0.8, y), Math.min(front, z)], 0.55);
     }
     if (events.gone) {
       fire.burst = 0.7;
       fire.boost += 0.4;
     }
-    const supply = wood.list.filter((log) => log.fly || (wood.inside(log) && log.fuel > 0.2)).length;
+    const supply = wood.list.filter(
+      (log) => isLog(log) && (log.fly || (wood.inside(log) && log.fuel > 0.2)),
+    ).length;
     if (fire.burning > 0.25 && time - lastRefill > 1.5 && supply < 8) {
       lastRefill = time;
       wood.refill();

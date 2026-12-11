@@ -5,18 +5,18 @@ struct Log {
   b: vec4f,
   c: vec4f,
   d: vec4f,
-} // a = end 1 + radius, b = end 2, c = random seed, d = reference direction + state slot
+} // a = end 1 + radius, b = end 2, c = random seed + firelighter flag, d = reference direction + state slot
 
 struct Prim {
   a: vec4f,
   b: vec4f,
   c: vec4f,
-} // b.w: 0 = rounded box, 1 = cylinder, 2 = sphere
+} // b.w: 0 = rounded box, 1 = cylinder, 2 = sphere, 3 = tent, 4 = conifer branches, see scenes/geometry.js
 
 struct Grp {
   lo: vec4f,
   hi: vec4f,
-} // AABB, lo.w = start, hi.w = count
+} // AABB, lo.w = start, hi.w = count. Cluster: lo.w = -1, hi.w = number of groups that follow in it
 
 struct Frame {
   pos: vec4f,
@@ -39,6 +39,8 @@ struct Frame {
   d1: vec4f,
   d0P: vec4f,
   d1P: vec4f, // simulation volume (corner, size), now and in the previous frame: grows with the fire
+  pour: vec4f, // where spirit lands, strength
+  mouth: vec4f, // mouth of the bottle
 }
 
 @group(0) @binding(0) var<uniform> U: Frame;
@@ -132,27 +134,28 @@ fn flameDen(y: f32) -> f32 {
 }
 
 // Wood surface: NA x NR cells per log (lengthwise x around), cell = temperature, fuel, moisture, char. Slot BED is the ember bed.
+// Negative moisture is fuel soaked into the surface: spirit, or the wax of a firelighter.
 const NA = 16;
 const NR = 8;
 const NC = 128;
 const BED = 384;
 
 fn bedUV(p: vec3f) -> vec2f {
-  return vec2f((p.x + .40) / .80, (p.z + .47) / .34);
+  return (p.xz - BED_LO) / BED_SIZE;
 }
 
 fn packPos(p: vec3f) -> u32 {
-  let q = vec3u(clamp((p + vec3f(3., 0., 1.)) / 6., vec3f(0), vec3f(1)) * vec3f(2047., 1023., 2046.));
+  let q = vec3u(clamp((p - ORIGIN) / 6., vec3f(0), vec3f(1)) * vec3f(2047., 1023., 2046.));
   return q.x | (q.y << 11u) | ((q.z + 1u) << 21u);
 }
 
 fn unpackPos(u: u32) -> vec3f {
   return
-    vec3f(f32(u & 2047u) / 2047., f32((u >> 11u) & 1023u) / 1023., (f32(u >> 21u) - 1.) / 2046.) * 6. - vec3f(
-      3.,
-      0.,
-      1.,
-    );
+    vec3f(
+      f32(u & 2047u) / 2047.,
+      f32((u >> 11u) & 1023u) / 1023.,
+      (f32(u >> 21u) - 1.) / 2046.,
+    ) * 6. + ORIGIN;
 }
 
 fn boxT(ro: vec3f, rd: vec3f, lo: vec3f, hi: vec3f) -> vec2f {

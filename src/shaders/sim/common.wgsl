@@ -52,22 +52,3 @@ fn nearLog(p: vec3f, marg: f32, skip: i32) -> vec4f {
   }
   return d;
 }
-
-// Masonry, hearth and mantel as solid obstacles
-fn masonry(p: vec3f) -> bool {
-  let x = abs(p.x);
-  if (p.y < .22 && x < 1.32 && p.z < .6) {
-    return true;
-  }
-  if (x < 1.2 && p.y > 1.225 && p.y < 1.375 && p.z < .24 && p.z > 0.) {
-    return true;
-  }
-  if (p.z < 0. && x < 1.25) {
-    if (p.z > -.12) {
-      let q = vec2f(p.x, p.y + .261);
-      return x > .612 || dot(q, q) > 1.62;
-    }
-    return x > .612 + .36 * (p.z + .12) || p.z < -.612;
-  }
-  return p.z < -.44;
-}

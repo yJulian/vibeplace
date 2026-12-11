@@ -5,7 +5,7 @@
     <title>Vibeplace</title>
     <meta
       name="description"
-      content="An interactive 3D fireplace in your browser: simulated flames, ray-traced firelight and burning logs, powered by WebGPU."
+      content="An interactive 3D fireplace and campfire in your browser: simulated flames, ray-traced firelight and burning logs, powered by WebGPU."
     />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
@@ -16,19 +16,13 @@
     />
   </head>
   <body>
-    <canvas
-      id="scene"
-      tabindex="0"
-      aria-label="3D fireplace. Arrow keys rotate the camera, plus and minus zoom."
-    ></canvas>
+    <canvas id="scene" tabindex="0" aria-label="3D fireplace"></canvas>
     <div id="marker" hidden></div>
     <header>
       <h1>Vibeplace</h1>
-      <p id="help" role="status">
-        Drag to look around, scroll to zoom, click the fire to stir the embers.<br />Hold “Add wood” until the
-        fireplace overflows
-      </p>
+      <p id="help" role="status"></p>
     </header>
+    <nav id="scenes" aria-label="Scene"></nav>
     <div id="controls">
       <label for="flames">Flames<input id="flames" type="range" min="0" max="100" value="60" /></label>
       <label for="draft">Draft<input id="draft" type="range" min="0" max="100" value="15" /></label>
@@ -37,9 +31,13 @@
       /></label>
       <div class="buttons">
         <button id="add-wood" class="primary" type="button">Add wood</button>
+        <button id="armful" type="button">Armful</button>
+        <button id="firelighter" type="button" aria-pressed="false">Firelighter</button>
+        <button id="spirit" type="button" aria-pressed="false">Spirit</button>
         <button id="relight" type="button" aria-pressed="false">Relight</button>
         <button id="stir" type="button">Stir</button>
         <button id="tidy-up" type="button">Tidy up</button>
+        <button id="sit" type="button" aria-pressed="false">Sit down</button>
         <button id="sound" type="button" aria-pressed="false">Sound on</button>
       </div>
     </div>

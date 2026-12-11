@@ -24,7 +24,7 @@ fn main(@builtin(global_invocation_id) g: vec3u) {
     }
   }
   atomicAdd(&L.acc[k * 4u], e);
-  let q = vec3u((p + vec3f(3., 0., 1.)) * 64.) * e;
+  let q = vec3u((p - ORIGIN) * 64.) * e;
   atomicAdd(&L.acc[k * 4u + 1u], q.x);
   atomicAdd(&L.acc[k * 4u + 2u], q.y);
   atomicAdd(&L.acc[k * 4u + 3u], q.z);

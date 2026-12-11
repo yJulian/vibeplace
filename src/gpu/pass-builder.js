@@ -1,5 +1,3 @@
-import { common } from '../shaders/index.js';
-
 const { COMPUTE, FRAGMENT, VERTEX } = GPUShaderStage;
 
 const lights = (u32) =>
@@ -38,7 +36,7 @@ const TYPES = {
 
 // Builds pipelines from a compact binding list such as { vel: 'volume', oV: 'outVolume' },
 // which yields both the bind group layout and the WGSL declarations of group 1.
-export function createPassBuilder(device, sharedLayout) {
+export function createPassBuilder(device, sharedLayout, common) {
   const pending = [];
 
   function prepare(name, bindings, code, visibility) {

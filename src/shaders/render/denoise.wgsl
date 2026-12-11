@@ -15,6 +15,7 @@ fn main(@builtin(global_invocation_id) g: vec3u) {
   let t = bitcast<f32>(gb.x);
   let n = octD(unpack2x16snorm(gb.y));
   let hp = U.pos.xyz + camRay(vec2f(px) + .5 + U.jit.xy) * t;
+  let flatness = select(140., 12., m == M_GRASS); // blades of grass share their light
   let lo = 1. - clamp(N / 28., 0., 1.);
   let rA = mix(1.6, 15., lo);
   let rB = mix(22., 3.5, clamp(N / 160., 0., 1.));
@@ -39,7 +40,7 @@ fn main(@builtin(global_invocation_id) g: vec3u) {
       }
       let d = U.pos.xyz + camRay(vec2f(q) + .5 + U.jit.xy) * bitcast<f32>(h.x) - hp;
       let nn = max(dot(n, octD(unpack2x16snorm(h.y))), 0.);
-      let w = exp(-abs(dot(d, n)) * 140. / (1. + t)) * (1. - .6 * rr);
+      let w = exp(-abs(dot(d, n)) * flatness / (1. + t)) * (1. - .6 * rr);
       if (j == 0) {
         let k = w * pow(nn, mix(24., 5., lo));
         A += k * textureLoad(hA, q, 0);

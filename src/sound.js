@@ -5,6 +5,10 @@ let audio = null,
   noise,
   nextCrackle = 0,
   nextKnock = 0,
+  nextChirp = 0,
+  nextOwl = 0,
+  wind,
+  ambience = null,
   on = false;
 // Filtered noise burst: start time, frequency, filter quality, gain, duration
 const burstAt = (t, f, q, g, d) => {
@@ -44,7 +48,7 @@ const init = () => {
     const k = i / e;
     b[b.length - e + i] = b[b.length - e + i] * (1 - k) + b[i] * k;
   }
-  const loop = (bf, type, f, g, lf) => {
+  const loop = (bf, type, f, g, lf, out = bed) => {
     const s = audio.createBufferSource(),
       q = audio.createBiquadFilter(),
       v = audio.createGain(),
@@ -60,15 +64,62 @@ const init = () => {
     og.gain.value = g * 0.35;
     o.connect(og).connect(v.gain);
     o.start();
-    s.connect(q).connect(v).connect(bed);
+    s.connect(q).connect(v).connect(out);
     s.start();
   };
   loop(brown, 'lowpass', 210, 0.55, 0.37);
   loop(brown, 'bandpass', 480, 0.3, 0.83);
   loop(noise, 'highpass', 5200, 0.006, 0.21);
+  wind = audio.createGain();
+  wind.gain.value = 0;
+  wind.connect(master);
+  loop(brown, 'bandpass', 520, 0.35, 0.11, wind);
+  loop(noise, 'bandpass', 2100, 0.012, 0.07, wind);
   nextCrackle = audio.currentTime;
+  nextOwl = nextCrackle + 6;
+};
+// Pure tone that swells and fades: start time, frequency, gain, duration, position
+const tone = (t, f, g, d, pan) => {
+  const o = audio.createOscillator(),
+    v = audio.createGain(),
+    p = audio.createStereoPanner();
+  o.frequency.setValueAtTime(f * 0.97, t);
+  o.frequency.linearRampToValueAtTime(f, t + d * 0.3);
+  p.pan.value = pan;
+  v.gain.setValueAtTime(0, t);
+  v.gain.linearRampToValueAtTime(g, t + d * 0.3);
+  v.gain.linearRampToValueAtTime(0, t + d);
+  o.connect(v).connect(p).connect(master);
+  o.start(t);
+  o.stop(t + d);
+};
+// Crickets on the meadow, now and then an owl in the forest
+const animals = (t) => {
+  if (ambience === 'meadow' && t > nextChirp) {
+    const cricket = Math.floor(Math.random() * 5);
+    for (let i = 0; i < 3 + (cricket % 2); i++)
+      tone(
+        t + 0.02 + i * 0.034,
+        4100 + cricket * 190,
+        0.006 + 0.003 * (cricket % 3),
+        0.024,
+        cricket * 0.4 - 0.8,
+      );
+    nextChirp = t + 0.08 + 0.3 * Math.random();
+  }
+  if (ambience === 'forest' && t > nextOwl) {
+    const pan = Math.random() * 1.6 - 0.8;
+    tone(t + 0.02, 390, 0.022, 0.5, pan);
+    for (const at of [1.5, 1.72, 1.94]) tone(t + at, 372, 0.016, 0.17, pan);
+    tone(t + 2.2, 380, 0.022, 0.8, pan);
+    nextOwl = t + 18 + 30 * Math.random();
+  }
 };
 export const sound = {
+  // 'forest', 'meadow' or null for indoors
+  setAmbience(kind) {
+    ambience = kind;
+  },
   toggle() {
     if (!audio) init();
     audio.resume();
@@ -76,10 +127,14 @@ export const sound = {
     master.gain.setTargetAtTime(on ? 0.8 : 0, audio.currentTime, 0.25);
     return on;
   },
-  tick(str, lvl) {
-    if (audio) bed.gain.setTargetAtTime(Math.min(1.1, lvl), audio.currentTime, 0.4);
+  tick(str, lvl, draft) {
+    if (audio) {
+      bed.gain.setTargetAtTime(Math.min(1.1, lvl), audio.currentTime, 0.4);
+      wind.gain.setTargetAtTime(ambience ? 0.25 + draft : 0, audio.currentTime, 0.6);
+    }
     if (!on || audio.state !== 'running') return;
     const t = audio.currentTime;
+    animals(t);
     if (nextCrackle < t - 0.5) nextCrackle = t;
     while (nextCrackle < t + 0.15) {
       const big = Math.random() < 0.09;
@@ -98,6 +153,12 @@ export const sound = {
     const t = audio.currentTime;
     burstAt(t, 3200, 0.7, 0.5, 0.35);
     burstAt(t + 0.12, 1400, 0.6, 0.35, 0.7);
+  },
+  whoosh() {
+    if (!on) return;
+    const t = audio.currentTime;
+    burstAt(t, 260, 0.5, 1.2, 0.8);
+    burstAt(t + 0.05, 900, 0.5, 0.35, 0.6);
   },
   hiss() {
     if (!on) return;

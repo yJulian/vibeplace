@@ -1,158 +1,10 @@
-// Room geometry and ray tracing
-
-const M_FLOOR = 1u;
-const M_WALL = 2u;
-const M_BREAST = 3u;
-const M_CEIL = 4u;
-const M_FBOX = 5u;
-const M_STONE = 6u;
-const M_OAK = 7u;
-const M_IRON = 8u;
-const M_LOG = 9u;
-const M_COAL = 10u;
-const M_WOOD = 11u;
-const M_BRASS = 12u;
-const M_WAX = 13u;
-const M_BOOK = 14u;
-const M_RUG = 15u;
-const M_PAINT = 16u;
-const M_WIN = 17u;
-const M_VASE = 18u;
-const M_CHAIR = 19u;
-const M_LEAF = 20u;
-const RX = 2.9;
-const RY = 2.7;
-const RZ = 4.6;
-const WZ = -.45;
-const BX = 1.25; // room, back wall, chimney breast
-const HW = .62;
-const FY = .22;
-const AYC = -.261;
-const AR = 1.281;
-const ZP = -.12;
-const ZB = -.62;
-const TOP = 1.6;
-const SPL = .36; // firebox with segmental arch
-const WLO = vec2f(1.60, .95);
-const WHI = vec2f(2.44, 2.15);
+// Ray tracing of primitives and logs. The scene adds its own surroundings with shell()
 
 struct Hit {
   t: f32,
   n: vec3f,
   m: u32,
   id: i32,
-}
-
-fn prof(p: vec2f) -> bool {
-  let q = p - vec2f(0, AYC);
-  return abs(p.x) < HW && p.y > FY && dot(q, q) < AR * AR;
-}
-
-fn roomExit(ro: vec3f, rd: vec3f) -> Hit {
-  let s = select(vec3f(-1), vec3f(1), rd > vec3f(0));
-  let hi = select(vec3f(-RX, 0, WZ), vec3f(RX, RY, RZ), rd > vec3f(0));
-  let t = (hi - ro) / rd;
-  if (t.y < t.x && t.y < t.z) {
-    return Hit(t.y, vec3f(0, -s.y, 0), select(M_FLOOR, M_CEIL, s.y > 0.), -1);
-  }
-  if (t.x < t.z) {
-    return Hit(t.x, vec3f(-s.x, 0, 0), M_WALL, -1);
-  }
-  let p = ro + rd * t.z;
-  var m = M_WALL;
-  if (s.z < 0. && all(p.xy > WLO) && all(p.xy < WHI)) {
-    m = M_WIN;
-  }
-  return Hit(t.z, vec3f(0, 0, -s.z), m, -1);
-}
-
-fn shell(ro: vec3f, rd: vec3f) -> Hit {
-  var reg = 0;
-  if (ro.z < 0. && abs(ro.x) < HW + .01) {
-    reg = select(2, 1, ro.z > ZP);
-  }
-  if (reg == 0) {
-    var h = roomExit(ro, rd);
-    if (rd.z < 0. && ro.z > 0.) {
-      let t = -ro.z / rd.z;
-      let p = ro + rd * t;
-      if (t < h.t && abs(p.x) < BX) {
-        if (!prof(p.xy)) {
-          return Hit(t, vec3f(0, 0, 1), M_BREAST, -1);
-        }
-        reg = 1;
-      }
-    }
-    if (reg == 0) {
-      let s = sign(ro.x);
-      let t = (s * BX - ro.x) / rd.x;
-      if (abs(ro.x) > BX && t > 0. && t < h.t && ro.z + rd.z * t < 0.) {
-        h = Hit(t, vec3f(s, 0, 0), M_BREAST, -1);
-      }
-      return h;
-    }
-  }
-  for (var i = 0; i < 3; i++) {
-    if (reg == 0) {
-      return roomExit(ro, rd);
-    }
-    let sx = select(-1., 1., rd.x > 0.);
-    let tf = select(1e9, (FY - ro.y) / rd.y, rd.y < 0.);
-    if (reg == 1) {
-      var h = Hit((sx * HW - ro.x) / rd.x, vec3f(-sx, 0, 0), M_FBOX, -1);
-      if (tf < h.t) {
-        h = Hit(tf, vec3f(0, 1, 0), M_FBOX, -1);
-      }
-      let oc = ro.xy - vec2f(0, AYC);
-      let a = dot(rd.xy, rd.xy) + 1e-9;
-      let b = dot(oc, rd.xy);
-      let c = dot(oc, oc) - AR * AR;
-      let ta = (-b + sqrt(max(b * b - a * c, 0.))) / a;
-      if (ta < h.t) {
-        h = Hit(ta, vec3f(-(oc + rd.xy * ta) / AR, 0), M_FBOX, -1);
-      }
-      let tz = (select(ZP, 0., rd.z > 0.) - ro.z) / rd.z;
-      if (h.t < tz) {
-        return h;
-      }
-      reg = select(2, 0, rd.z > 0.);
-    } else {
-      var h = Hit(1e9, vec3f(0, 0, 1), M_FBOX, -1);
-      if (rd.z < 0.) {
-        h.t = (ZB - ro.z) / rd.z;
-      }
-      for (var k = -1.; k < 2.; k += 2.) {
-        let den = k * rd.x - SPL * rd.z;
-        if (den > 0.) {
-          let t = -(k * ro.x - SPL * ro.z - (HW - SPL * ZP)) / den;
-          if (t < h.t) {
-            h = Hit(t, normalize(vec3f(-k, 0, SPL)), M_FBOX, -1);
-          }
-        }
-      }
-      if (tf < h.t) {
-        h = Hit(tf, vec3f(0, 1, 0), M_FBOX, -1);
-      }
-      if (rd.y > 0.) {
-        let t = (TOP - ro.y) / rd.y;
-        if (t < h.t) {
-          h = Hit(t, vec3f(0, -1, 0), M_FBOX, -1);
-        }
-      }
-      if (rd.z > 0.) {
-        let t = (ZP - ro.z) / rd.z;
-        if (t < h.t) {
-          if (prof((ro + rd * t).xy)) {
-            reg = 1;
-            continue;
-          }
-          h = Hit(t, vec3f(0, 0, -1), M_FBOX, -1);
-        }
-      }
-      return h;
-    }
-  }
-  return Hit(9., vec3f(0, 0, 1), M_FBOX, -1);
 }
 
 fn rbox(ro0: vec3f, rd0: vec3f, size: vec3f, rad: f32) -> f32 {
@@ -254,6 +106,54 @@ fn roty(v: vec3f, cs: vec2f) -> vec3f {
   return vec3f(cs.x * v.x - cs.y * v.z, v.y, cs.y * v.x + cs.x * v.z);
 }
 
+// Triangular prism on the ground: b = half width, height, half length
+fn tent(q: Prim, ro: vec3f, rd: vec3f) -> f32 {
+  let roof = normalize(q.b.yx);
+  let N = array(vec3f(roof, 0), vec3f(-roof.x, roof.y, 0), vec3f(0, -1, 0), vec3f(0, 0, 1), vec3f(0, 0, -1));
+  let D = array(q.b.x * roof.x, q.b.x * roof.x, 0., q.b.z, q.b.z);
+  var t = vec2f(-1e9, 1e9);
+  for (var i = 0; i < 5; i++) {
+    let den = dot(N[i], rd);
+    let num = D[i] - dot(N[i], ro);
+    if (den < 0.) {
+      t.x = max(t.x, num / den);
+    } else if (den > 0.) {
+      t.y = min(t.y, num / den);
+    } else if (num < 0.) {
+      return -1.;
+    }
+  }
+  return select(-1., t.x, t.x < t.y);
+}
+
+// Ring of conifer branches: open cone with a ragged lower edge. b = lower radius, upper end, upper radius
+fn branches(q: Prim, ro: vec3f, rd: vec3f) -> f32 {
+  let H = q.b.y - q.a.y;
+  let k = (q.b.z - q.b.x) / H;
+  let o = ro - q.a.xyz;
+  let r = q.b.x + k * o.y;
+  let a = dot(rd.xz, rd.xz) - k * k * rd.y * rd.y;
+  let b = dot(o.xz, rd.xz) - r * k * rd.y;
+  let d = b * b - a * (dot(o.xz, o.xz) - r * r);
+  if (d < 0.) {
+    return -1.;
+  }
+  let s = sqrt(d) * sign(a);
+  for (var i = -1.; i < 2.; i += 2.) {
+    let t = (-b + i * s) / a;
+    let p = o + rd * t;
+    if (t < 1e-4 || p.y < 0. || p.y > H) {
+      continue;
+    }
+    let u = normalize(p.xz);
+    let edge = nz(vec3f(u * 4., q.c.z * 32.)).x * .55 + nz(vec3f(u * 17., q.c.z * 32. + p.y)).y * .45;
+    if (p.y > H * (edge * 1.5 - .38)) {
+      return t;
+    }
+  }
+  return -1.;
+}
+
 fn primT(i: i32, ro: vec3f, rd: vec3f) -> f32 {
   let q = prims[i];
   if (q.b.w < .5) {
@@ -261,6 +161,12 @@ fn primT(i: i32, ro: vec3f, rd: vec3f) -> f32 {
   }
   if (q.b.w < 1.5) {
     return cyl(ro, rd, q.a.xyz, q.b.xyz, q.c.x).x;
+  }
+  if (q.b.w > 3.5) {
+    return branches(q, ro, rd);
+  }
+  if (q.b.w > 2.5) {
+    return tent(q, roty(ro - q.a.xyz, q.c.xy), roty(rd, q.c.xy));
   }
   let oc = ro - q.a.xyz;
   let b = dot(oc, rd);
@@ -278,6 +184,21 @@ fn primN(i: i32, p: vec3f, ro: vec3f, rd: vec3f) -> vec3f {
   if (q.b.w < 1.5) {
     return normalize(cyl(ro, rd, q.a.xyz, q.b.xyz, q.c.x).yzw);
   }
+  if (q.b.w > 3.5) {
+    let o = p - q.a.xyz;
+    let n = normalize(vec3f(normalize(o.xz), (q.b.x - q.b.z) / (q.b.y - q.a.y)).xzy);
+    return select(n, -n, dot(n, rd) > 0.);
+  }
+  if (q.b.w > 2.5) {
+    let l = roty(p - q.a.xyz, q.c.xy);
+    let roof = normalize(q.b.yx);
+    let d = vec2f(dot(vec2f(abs(l.x), l.y), roof) - q.b.x * roof.x, abs(l.z) - q.b.z);
+    return
+      roty(
+        select(vec3f(0, 0, sign(l.z)), vec3f(sign(l.x) * roof.x, roof.y, 0), d.x > d.y),
+        vec2f(q.c.x, -q.c.y),
+      );
+  }
   return normalize(p - q.a.xyz);
 }
 
@@ -291,6 +212,14 @@ fn sdLog(p: vec3f, i: i32) -> f32 {
   let y = dot(q, ax);
   let w = q - ax * y;
   let r = l.a.w;
+  if (l.c.y > 0.) {
+    // firelighters are small blocks
+    let e =
+      abs(vec3f(y - L * .5, dot(w, l.d.xyz), dot(w, cross(ax, l.d.xyz))))
+        - vec3f(L * .5, r * .7, r * .7)
+        + .003;
+    return length(max(e, vec3f(0))) + min(max(e.x, max(e.y, e.z)), 0.) - .003;
+  }
   let u = normalize(w + 1e-6) * 1.6;
   let s = l.c.x;
   let lump = nz(vec3f(y * 5. + s, 0, 0) + u.xyz * .7).x - .5;
@@ -364,6 +293,10 @@ fn trace(ro: vec3f, rd: vec3f, detail: bool) -> Hit {
     let G = grps[g];
     let b = boxT(ro, rd, G.lo.xyz, G.hi.xyz);
     if (b.x > b.y || b.y < 0. || b.x > h.t) {
+      g += select(0, i32(G.hi.w), G.lo.w < 0.); // skip everything in a missed cluster
+      continue;
+    }
+    if (G.lo.w < 0.) {
       continue;
     }
     let s = i32(G.lo.w);
@@ -405,6 +338,10 @@ fn occl(ro: vec3f, rd: vec3f, tmax: f32, logFree: f32) -> bool {
     let G = grps[g];
     let b = boxT(ro, rd, G.lo.xyz, G.hi.xyz);
     if (b.x > b.y || b.y < 0. || b.x > tmax) {
+      g += select(0, i32(G.hi.w), G.lo.w < 0.); // skip everything in a missed cluster
+      continue;
+    }
+    if (G.lo.w < 0.) {
       continue;
     }
     let s = i32(G.lo.w);
@@ -419,43 +356,20 @@ fn occl(ro: vec3f, rd: vec3f, tmax: f32, logFree: f32) -> bool {
   return logsT(ro, rd, tmax - logFree, false).y >= 0.;
 }
 
+// Average albedo for indirect light
 fn avgAlb(m: u32) -> vec3f {
   switch (m) {
-    case 1u: {
-      return vec3f(.21, .11, .055);
-    }
-    case 2u: {
-      return vec3f(.56, .49, .40);
-    }
-    case 3u: {
-      return vec3f(.36, .21, .15);
-    }
-    case 4u: {
-      return vec3f(.48, .43, .36);
-    }
-    case 5u: {
-      return vec3f(.15, .09, .065);
-    }
-    case 6u: {
-      return vec3f(.24, .22, .20);
-    }
-    case 7u: {
-      return vec3f(.20, .11, .055);
-    }
-    case 15u: {
-      return vec3f(.28, .08, .06);
-    }
-    case 11u: {
-      return vec3f(.30, .20, .12);
-    }
-    case 17u: {
+    case M_SKY: {
       return vec3f(0);
     }
-    case 19u: {
-      return vec3f(.12, .16, .12);
+    case M_OAK: {
+      return vec3f(.20, .11, .055);
+    }
+    case M_WOOD: {
+      return vec3f(.30, .20, .12);
     }
     default: {
-      return vec3f(.08, .06, .05);
+      return sceneAlb(m);
     }
   }
 }

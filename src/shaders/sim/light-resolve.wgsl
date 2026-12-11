@@ -21,7 +21,7 @@ fn main() {
     let e = n / 16. * vol;
     L.I[k] = mix(L.I[k], LIGHTK * pow(e, .45), .30);
     if (n > 0.) {
-      L.P[k] = vec4f(mix(L.P[k].xyz, vec3f(x, y, z) / (n * 64.) - vec3f(3., 0., 1.), .12), n);
+      L.P[k] = vec4f(mix(L.P[k].xyz, vec3f(x, y, z) / (n * 64.) + ORIGIN, .12), n);
     } else {
       for (var i = 0u; i < 32u; i++) {
         atomicStore(&L.smp[k * 32u + i], 0u);
