@@ -1,0 +1,18 @@
+{
+  "name": "vibeplace",
+  "version": "1.0.0",
+  "private": true,
+  "description": "An interactive 3D fireplace in your browser, powered by WebGPU",
+  "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "devDependencies": {
+    "vite": "^8.4.2"
+  }
+}
