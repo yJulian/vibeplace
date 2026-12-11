@@ -1,19 +1,13 @@
 <!DOCTYPE html>
-<html lang="de">
+<html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Kaminfeuer</title>
-<meta name="claude:search" content="Ein interaktives 3D-Kaminfeuer im Browser, gerendert mit WebGPU. Man wählt den Zündpunkt, von dort breitet sich das Feuer über die Scheite aus, auch auf Holz im Zimmer. Eine Verbrennungs- und Strömungssimulation treibt die Flammen an, ihr Licht flackert per Raytracing durch ein dunkles Wohnzimmer mit Backsteinkamin, Holzstapel, Sessel und verschneitem Fenster. Man dreht die Kamera, schürt die Glut, legt Scheite nach, bis der Kamin überläuft und sie durchs Zimmer rollen, und hört das Knistern. Auch: virtual fireplace, cozy fire simulation, fluid simulation demo.">
+<title>Vibeplace</title>
+<meta name="description" content="An interactive 3D fireplace in your browser: simulated flames, ray-traced firelight and burning logs, powered by WebGPU.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Grenze:wght@500;600&family=Alegreya+Sans:wght@500;700&display=swap">
 <style>
-/* VOICE Anlass: still, warm, nachts
-   IDEA der Raum ist das Bild, Bedienung wie eine gusseiserne Leiste unter dem Kamin
-   PICTURE das Feuer selbst, bildschirmfüllend
-   COLOUR Ruß, Glut, Asche
-   TYPE Grenze + Alegreya Sans
-   LAYOUT Vollbild, Leiste unten; am Telefon zweizeilig */
 :root{color-scheme:dark;--soot:#130d0a;--ash:#eadfd2;--dim:#b9a797;--glow:#ff8a3c;--edge:#4a3429}
 *{box-sizing:border-box;min-width:0}
 html,body{height:100%}
@@ -58,41 +52,41 @@ button[aria-pressed=true]{border-color:var(--glow);color:#ffc79c}
 </style>
 </head>
 <body>
-<canvas id="c" tabindex="0" aria-label="Kaminfeuer in 3D. Pfeiltasten drehen die Kamera, Plus und Minus zoomen."></canvas>
+<canvas id="c" tabindex="0" aria-label="3D fireplace. Arrow keys rotate the camera, plus and minus zoom."></canvas>
 <div id="mark" hidden></div>
-<header><h1>Kaminfeuer</h1><p id="help" role="status">Ziehen dreht, Scrollen zoomt, ein Klick ins Feuer schürt die Glut.<br>„Holz nachlegen“ gedrückt halten, bis der Kamin überläuft</p></header>
+<header><h1>Vibeplace</h1><p id="help" role="status">Drag to look around, scroll to zoom, click the fire to stir the embers.<br>Hold “Add wood” until the fireplace overflows</p></header>
 <div id="bar">
-  <label for="sFire">Flammen<input id="sFire" type="range" min="0" max="100" value="60"></label>
-  <label for="sWind">Zugluft<input id="sWind" type="range" min="0" max="100" value="15"></label>
-  <label for="sMoon">Mondlicht<input id="sMoon" type="range" min="0" max="100" value="45"></label>
+  <label for="sFire">Flames<input id="sFire" type="range" min="0" max="100" value="60"></label>
+  <label for="sWind">Draft<input id="sWind" type="range" min="0" max="100" value="15"></label>
+  <label for="sMoon">Moonlight<input id="sMoon" type="range" min="0" max="100" value="45"></label>
   <div class="btns">
-    <button id="bLog" class="main" type="button">Holz nachlegen</button>
-    <button id="bIgn" type="button" aria-pressed="false">Neu anzünden</button>
-    <button id="bPoke" type="button">Schüren</button>
-    <button id="bClr" type="button">Aufräumen</button>
-    <button id="bSnd" type="button" aria-pressed="false">Ton an</button>
+    <button id="bLog" class="main" type="button">Add wood</button>
+    <button id="bIgn" type="button" aria-pressed="false">Relight</button>
+    <button id="bPoke" type="button">Stir</button>
+    <button id="bClr" type="button">Tidy up</button>
+    <button id="bSnd" type="button" aria-pressed="false">Sound on</button>
   </div>
 </div>
-<div id="msg" role="status"><h2>Das Feuer wird entfacht</h2><p>Shader werden kompiliert.</p></div>
+<div id="msg" role="status"><h2>Lighting the fire</h2><p>Compiling shaders.</p></div>
 
 <script>
 {
 'use strict';
-/* ───────────────────────── WGSL: gemeinsamer Teil ───────────────────────── */
+/* ───────────────────────── WGSL: shared code ───────────────────────── */
 const COMMON = /* wgsl */`
-struct Log{a:vec4f,b:vec4f,c:vec4f,d:vec4f}  // a = Ende 1 + Radius, b = Ende 2, c = Zufall, d = Bezugsrichtung + Speicherplatz
-struct Prim{a:vec4f,b:vec4f,c:vec4f} // b.w: 0 = runde Box, 1 = Zylinder, 2 = Kugel
-struct Grp{lo:vec4f,hi:vec4f}        // AABB, lo.w = Start, hi.w = Anzahl
+struct Log{a:vec4f,b:vec4f,c:vec4f,d:vec4f}  // a = end 1 + radius, b = end 2, c = random seed, d = reference direction + state slot
+struct Prim{a:vec4f,b:vec4f,c:vec4f} // b.w: 0 = rounded box, 1 = cylinder, 2 = sphere
+struct Grp{lo:vec4f,hi:vec4f}        // AABB, lo.w = start, hi.w = count
 struct Frame{
   pos:vec4f,R:vec4f,U:vec4f,F:vec4f, pPos:vec4f,pR:vec4f,pU:vec4f,pF:vec4f,
   res:vec4f, jit:vec4f,
-  tm:vec4f,     // Zeit, dt, Frame, max. Samples
-  fire:vec4f,   // Stärke, Zugluft, Funkenrate, Mondlicht
-  poke:vec4f,   // Ort, Impuls
-  misc:vec4f,   // Anzahl BVH-Knoten, tan(fov/2), Seitenverhältnis, Glutschub
-  par:vec4f,         // Anzahl Scheite, Glutanteil, Löschen, Luft pro Scheit
-  ign:vec4f,         // Zündpunkt, Stärke
-  d0:vec4f,d1:vec4f,d0P:vec4f,d1P:vec4f, // Simulationsvolumen (Ecke, Größe), jetzt und im letzten Frame: wächst mit dem Feuer
+  tm:vec4f,     // time, dt, frame, max. samples
+  fire:vec4f,   // strength, draft, spark rate, moonlight
+  poke:vec4f,   // position, impulse
+  misc:vec4f,   // BVH node count, tan(fov/2), aspect ratio, ember boost
+  par:vec4f,         // log count, ember level, extinguish, air per log
+  ign:vec4f,         // ignition point, strength
+  d0:vec4f,d1:vec4f,d0P:vec4f,d1P:vec4f, // simulation volume (corner, size), now and in the previous frame: grows with the fire
 }
 @group(0) @binding(0) var<uniform> U:Frame;
 @group(0) @binding(1) var<storage,read> prims:array<Prim>;
@@ -101,7 +95,7 @@ struct Frame{
 @group(0) @binding(4) var rep:sampler;
 @group(0) @binding(5) var lin:sampler;
 @group(0) @binding(6) var<storage,read> logs:array<Log>;
-@group(0) @binding(7) var<storage,read> nodes:array<Grp>;  // BVH in Vorordnung: lo.w = Start*8+Anzahl (oder -1), hi.w = Sprungziel
+@group(0) @binding(7) var<storage,read> nodes:array<Grp>;  // pre-order BVH: lo.w = start*8+count (or -1), hi.w = skip target
 
 const PI=3.14159265;
 const GRID=vec3i(144,96,104);
@@ -119,13 +113,13 @@ fn prevPx(p:vec3f)->vec3f{ let v=p-U.pPos.xyz; let z=dot(v,U.pF.xyz); let n=vec2
 fn octE(n:vec3f)->vec2f{ let a=n.xy/(abs(n.x)+abs(n.y)+abs(n.z)); let w=(1.-abs(a.yx))*select(vec2f(-1),vec2f(1),a>=vec2f(0)); return select(a,w,n.z<0.); }
 fn octD(e:vec2f)->vec3f{ var n=vec3f(e,1.-abs(e.x)-abs(e.y)); let t=max(-n.z,0.); n.x+=select(t,-t,n.x>=0.); n.y+=select(t,-t,n.y>=0.); return normalize(n); }
 
-// Flammenfarbe aus dem Reaktionsfeld: außen rot, innen gelbweiß
+// Flame color from the reaction field: red outside, yellow-white inside
 fn flameCol(y:f32)->vec3f{
   let a=mix(vec3f(1.,.085,.006),vec3f(1.,.23,.022),smoothstep(.16,.50,y));
   return mix(a,vec3f(1.,.37,.065),smoothstep(.50,1.05,y));
 }
 fn flameDen(y:f32)->f32{ let e=smoothstep(.17,.80,y); return e*e; }
-// Holzoberfläche: pro Scheit NA x NR Zellen (längs x rundum), Zelle = Temperatur, Brennstoff, Feuchte, Verkohlung. Platz BED ist das Glutbett.
+// Wood surface: NA x NR cells per log (lengthwise x around), cell = temperature, fuel, moisture, char. Slot BED is the ember bed.
 const NA=16; const NR=8; const NC=128; const BED=384;
 fn bedUV(p:vec3f)->vec2f{ return vec2f((p.x+.40)/.80,(p.z+.47)/.34); }
 fn packPos(p:vec3f)->u32{ let q=vec3u(clamp((p+vec3f(3.,0.,1.))/6.,vec3f(0),vec3f(1))*vec3f(2047.,1023.,2046.)); return q.x|(q.y<<11u)|((q.z+1u)<<21u); }
@@ -133,13 +127,13 @@ fn unpackPos(u:u32)->vec3f{ return vec3f(f32(u&2047u)/2047.,f32((u>>11u)&1023u)/
 fn boxT(ro:vec3f,rd:vec3f,lo:vec3f,hi:vec3f)->vec2f{ let a=(lo-ro)/rd; let b=(hi-ro)/rd; let mn=min(a,b); let mx=max(a,b); return vec2f(max(max(mn.x,mn.y),mn.z),min(min(mx.x,mx.y),mx.z)); }
 `;
 
-/* ───────────────────────── WGSL: Szene + Raytracing ───────────────────────── */
+/* ───────────────────────── WGSL: scene + ray tracing ───────────────────────── */
 const SCENE = /* wgsl */`
 const M_FLOOR=1u; const M_WALL=2u; const M_BREAST=3u; const M_CEIL=4u; const M_FBOX=5u; const M_STONE=6u; const M_OAK=7u; const M_IRON=8u;
 const M_LOG=9u; const M_COAL=10u; const M_WOOD=11u; const M_BRASS=12u; const M_WAX=13u; const M_BOOK=14u; const M_RUG=15u; const M_PAINT=16u;
 const M_WIN=17u; const M_VASE=18u; const M_CHAIR=19u; const M_LEAF=20u;
-const RX=2.9; const RY=2.7; const RZ=4.6; const WZ=-.45; const BX=1.25;   // Raum, Rückwand, Kaminbrust
-const HW=.62; const FY=.22; const AYC=-.261; const AR=1.281; const ZP=-.12; const ZB=-.62; const TOP=1.6; const SPL=.36; // Feuerraum mit Segmentbogen
+const RX=2.9; const RY=2.7; const RZ=4.6; const WZ=-.45; const BX=1.25;   // room, back wall, chimney breast
+const HW=.62; const FY=.22; const AYC=-.261; const AR=1.281; const ZP=-.12; const ZB=-.62; const TOP=1.6; const SPL=.36; // firebox with segmental arch
 const WLO=vec2f(1.60,.95); const WHI=vec2f(2.44,2.15);
 
 struct Hit{t:f32,n:vec3f,m:u32,id:i32}
@@ -238,7 +232,7 @@ fn primN(i:i32,p:vec3f,ro:vec3f,rd:vec3f)->vec3f{
   if(q.b.w<1.5){ return normalize(cyl(ro,rd,q.a.xyz,q.b.xyz,q.c.x).yzw); }
   return normalize(p-q.a.xyz);
 }
-// Brennende Scheite: Rinde als Distanzfeld innerhalb eines Hüllzylinders
+// Burning logs: bark as a distance field inside a bounding cylinder
 fn sdLog(p:vec3f,i:i32)->f32{
   let l=logs[i]; let d=l.b.xyz-l.a.xyz; let L=length(d); let ax=d/L; let q=p-l.a.xyz; let y=dot(q,ax); let w=q-ax*y; let r=l.a.w;
   let u=normalize(w+1e-6)*1.6; let s=l.c.x;
@@ -312,9 +306,9 @@ fn bedState(p:vec3f)->vec4f{ let u=bedUV(p)*vec2f(f32(NA),f32(NR))-.5+(nz(p*40.)
   return mix(mix(cellAt(BED,i,j),cellAt(BED,i+1,j),f.x),mix(cellAt(BED,i,k),cellAt(BED,i+1,k),f.x),f.y); }
 `;
 
-/* ───────────────────────── WGSL: Materialien ───────────────────────── */
+/* ───────────────────────── WGSL: materials ───────────────────────── */
 const MATERIAL = /* wgsl */`
-fn brick(uv0:vec2f,bond:f32)->vec4f{ // x: 1 = Stein, 0 = Fuge, y: Zufall, zw: Zelle
+fn brick(uv0:vec2f,bond:f32)->vec4f{ // x: 1 = brick, 0 = mortar, y: random, zw: cell
   let sz=vec2f(.215,.071); var uv=uv0; let row=floor(uv.y/sz.y); uv.x+=bond*.5*sz.x*(row-2.*floor(row*.5));
   let c=vec2f(floor(uv.x/sz.x),row); let f=fract(uv/sz); let e=min(f,1.-f)*sz; let d=min(e.x,e.y);
   return vec4f(smoothstep(.0028,.0085,d+(nz(vec3f(uv*70.,1.)).x-.5)*.004),h21(c+17.3),c);
@@ -421,8 +415,8 @@ const P_GBUF = /* wgsl */`
   textureStore(outG,g.xy,vec4u(bitcast<u32>(h.t),pack2x16snorm(octE(s.n)),pack4x8unorm(vec4f(sqrt(clamp(s.alb,vec3f(0),vec3f(1))),s.rough)),h.m|(u32(h.id+1)<<8u)));
 }`;
 
-/* Lichttransport: für jede der vier Flammenzonen eigene Sichtbarkeit (A), indirektes Feuerlicht (B), Mondlicht (C).
-   Die Transportterme konvergieren über viele Frames, die Intensitäten kommen live aus der Simulation. */
+/* Light transport: separate visibility for each of the four flame zones (A), indirect firelight (B), moonlight (C).
+   The transport terms converge over many frames, the intensities come live from the simulation. */
 const P_LIGHT = /* wgsl */`
 fn geomE(p:vec3f,n:vec3f,q:vec3f)->f32{ let d=q-p; let r2=max(dot(d,d),.045); return max(dot(n,d),0.)/(sqrt(r2)*r2); }
 fn fireE(p:vec3f,n:vec3f,k:u32,r:vec3f)->f32{ let s=lights.smp[k*32u+min(u32(r.x*32.),31u)]; if(s==0u||lights.I[k]<.002){ return 0.; } let q=unpackPos(s)+(vec3f(fract(r.x*32.),r.yz)-.5)*.03; let e=geomE(p,n,q); if(e<=1e-5){ return 0.; } let d=q-p; let L=length(d); if(occl(p,d/L,L,.02)){ return 0.; } return e; }
@@ -433,7 +427,7 @@ fn cosDir(n:vec3f,r:vec2f)->vec3f{ let z=r.x*2.-1.; let a=r.y*2.*PI; return norm
   let px=vec2i(g.xy); let gb=textureLoad(gb0,px,0); let m=gb.w&255u; let t=bitcast<f32>(gb.x);
   if(m==M_WIN){ textureStore(oA,g.xy,vec4f(0)); textureStore(oB,g.xy,vec4f(0)); textureStore(oC,g.xy,vec4f(0)); return; }
   let c=vec2f(px)+.5+U.jit.xy; let rd=camRay(c); let hp=U.pos.xyz+rd*t; let n=octD(unpack2x16snorm(gb.y));
-  // Historie reprojizieren
+  // Reproject history
   let pp=prevPx(hp); let hx=vec2f(px)+(pp.xy-c); var A=vec4f(0); var B=vec4f(0); var C=vec4f(0); var w=0.;
   if(pp.z>0.){
     let b=floor(hx+.001); let f=clamp(hx-b,vec2f(0),vec2f(1));
@@ -491,7 +485,7 @@ struct VO{@builtin(position) p:vec4f,@location(0) uv:vec2f}
 
 const P_SHADE = /* wgsl */`
 const FIRE=vec3f(1.,.41,.125); const MOON=vec3f(.30,.50,1.);
-fn glow(p:vec3f,k:f32)->vec3f{ // Glut: langsam wandernde, atmende Zellen
+fn glow(p:vec3f,k:f32)->vec3f{ // embers: slowly drifting, breathing cells
   let t=U.tm.x; let a=nz(p*26.+vec3f(0,t*.10,0)).x; let b=nz(p*61.+vec3f(t*.13,0,0)).y; let pulse=.65+.7*nz(vec3f(p.x*6.,p.z*6.,t*.55)).z;
   let h=clamp((a*.65+b*.35)*pulse*k,0.,1.4); let e=pow(smoothstep(.20,.95,h),1.6);
   return mix(vec3f(1.,.08,.006),vec3f(1.,.36,.07),smoothstep(.25,1.,h))*e*5.;
@@ -515,12 +509,12 @@ fn ggx(n:vec3f,v:vec3f,l:vec3f,r:f32)->f32{ let h=normalize(v+l); let a=r*r; let
   let A=textureLoad(fA,px,0); let B=textureLoad(fB,px,0).xyz; let C=textureLoad(fC,px,0).xyz; var near:vec4f; for(var k=0;k<4;k++){ near[k]=mix(.026,1.,smoothstep(.27,1.4,distance(p,lights.P[k].xyz))); } let I=lights.I*near; let Is=dot(I,vec4f(.25));
   let metal=m==M_BRASS; let dif=select(alb,vec3f(0),metal); let f0=select(vec3f(.04),alb,metal);
   let moon=MOON*U.fire.w*.42;
-  let dark=1.-min(U.par.y,1.);   // ohne Feuer gewöhnt sich das Auge ans Mondlicht
+  let dark=1.-min(U.par.y,1.);   // without a fire the eye adapts to the moonlight
   var c=dif/PI*(vec3f(.22,.29,.48)*(.35+U.fire.w)*dark*dark*(.45+.35*n.z+.2*n.y)+dot(A,I)*FIRE+B*Is*4.*FIRE*1.35+C*moon+vec3f(.0035,.0045,.008)*(.4+U.fire.w)+FIRE*(.05*min(U.par.y,1.)+.012*Is));
   let v=-rd; let nv=max(dot(n,v),0.); let fres=f0+(1.-f0)*pow(1.-nv,5.)*(1.-rough*.8);
   if(rough<.75){
     for(var k=0u;k<4u;k++){ let d=lights.P[k].xyz-p; let r2=max(dot(d,d),.012); let l=d/sqrt(r2); let nl=max(dot(n,l),0.); let vis=clamp(A[k]/max(nl/r2,1e-4),0.,1.); c+=fres*min(ggx(n,v,l,max(rough,.30)),14.)*nl*vis*I[k]/r2*FIRE*select(1.,.35,rough<.5); }
-    // Spiegelung der Flammen im Boden, auf Stein und Messing
+    // Reflection of the flames in the floor, on stone and brass
     if(rough<.62){
       let r3=rnd3(vec3u(vec2u(px),u32(U.tm.z)))-.5; let r=normalize(reflect(rd,normalize(n+r3*rough*rough*.55))); let b=boxT(p,r,U.d0.xyz,U.d0.xyz+U.d1.xyz);
       if(b.y>max(b.x,0.)&&dot(r,n)>0.){ let q=p+n*.003; if(!occl(q,r,max(b.x,0.)+.03,0.)){ var e=vec3f(0); let st=(b.y-max(b.x,0.))/20.; for(var k=0.;k<20.;k+=1.){ let s=p+r*(max(b.x,0.)+st*(k+.5+r3.x)); let y=textureSampleLevel(sca,lin,(s-U.d0.xyz)/U.d1.xyz,0.).x; e+=flameCol(y)*flameDen(y)*st*FLAME; } c+=fres*e*1.6; } }
@@ -530,7 +524,7 @@ fn ggx(n:vec3f,v:vec3f,l:vec3f,r:f32)->f32{ let h=normalize(v+l); let a=r*r; let
   if(m==M_LOG){
     let z=logState(logs[(g.w>>8u)-1u],p); let hot=smoothstep(.34,.95,z.x);
     c+=glow(p,(.52+.40*hot+.40*(1.-z.y)+U.misc.w*.2)*smoothstep(0.,.45,hot))*(.25+.75*hot)*(.22+.48*(1.-z.y));
-    c+=vec3f(1.,.12,.012)*smoothstep(.10,.0,abs(z.x-.46))*z.y*.22*nz(p*55.).x;   // glimmende Brandfront
+    c+=vec3f(1.,.12,.012)*smoothstep(.10,.0,abs(z.x-.46))*z.y*.22*nz(p*55.).x;   // smoldering burn front
   }
   if(m==M_COAL){ let z=bedState(p); let hot=smoothstep(.28,.95,z.x); c+=glow(p+3.,1.62*(.9+.3*U.misc.w)*hot*(1.02-.34*n.y))*.6; }
   if(m==M_FBOX&&n.y>.5){ let u=bedUV(p); if(all(u>vec2f(-.06))&&all(u<vec2f(1.06))){ let e=smoothstep(1.05,.55,length(u*2.-1.)); c+=glow(p*1.7+9.,1.35*e*smoothstep(.28,.95,bedState(p).x)*(.9+.5*U.misc.w))*.45; } }
@@ -551,7 +545,7 @@ fn itm(c:vec3f)->vec3f{ return c/max(1.-max(c.x,max(c.y,c.z)),.004); }
   return vec4f(itm(mix(h,cur,.09)),1);
 }`;
 
-/* Flammen: Raymarching durch das simulierte Volumen */
+/* Flames: ray marching through the simulated volume */
 const P_FIRE = /* wgsl */`
 @fragment fn fs(i:VO)->@location(0) vec4f{
   let ro=U.pos.xyz; let rd=camRay(i.p.xy); let b=boxT(ro,rd,U.d0.xyz,U.d0.xyz+U.d1.xyz); let t0=max(b.x,0.);
@@ -565,10 +559,10 @@ const P_FIRE = /* wgsl */`
     let y=s.x*(1.+w2.x*.35*hh); let d=flameDen(y); if(d<.001&&s.y<.01){ continue; }
     let fade=smoothstep(1.,.86,u.y)*smoothstep(0.,.05,1.-u.z);
     var c=flameCol(y)*d*FLAME;
-    c+=vec3f(.05,.16,1.)*smoothstep(.55,.8,y)*smoothstep(.16,.02,p.y-.22)*step(.2,p.y)*.35;   // bläulicher Flammenfuß
+    c+=vec3f(.05,.16,1.)*smoothstep(.55,.8,y)*smoothstep(.16,.02,p.y-.22)*step(.2,p.y)*.35;   // bluish flame base
     e+=T*c*st*fade; T*=exp(-(d*7.+s.y*.5)*st*fade);
   }
-  e/=1.+.30*max(e.x,max(e.y,e.z)); return vec4f(e,T);   // weiche Schulter, damit große Flammen orange bleiben
+  e/=1.+.30*max(e.x,max(e.y,e.z)); return vec4f(e,T);   // soft shoulder so that large flames stay orange
 }`;
 
 const P_SPARK = /* wgsl */`
@@ -585,7 +579,7 @@ fn proj(p:vec3f)->vec3f{ let v=p-U.pos.xyz; let z=dot(v,U.F.xyz); return vec3f(d
 
 const P_COMB = /* wgsl */`
 @fragment fn fs(i:VO)->@location(0) vec4f{
-  let rd=camRay(i.p.xy); var uv=i.uv; let t=(-.16-U.pos.z)/rd.z; let p=U.pos.xyz+rd*t; let u=(p-U.d0.xyz)/U.d1.xyz;   // Hitzeflimmern
+  let rd=camRay(i.p.xy); var uv=i.uv; let t=(-.16-U.pos.z)/rd.z; let p=U.pos.xyz+rd*t; let u=(p-U.d0.xyz)/U.d1.xyz;   // heat haze
   if(t>0.&&all(u.xy>vec2f(0))&&all(u.xy<vec2f(1))){ let h=textureSampleLevel(sca,lin,u-vec3f(0,.06,0),0.).x*smoothstep(.0,.2,u.y)*smoothstep(1.,.8,u.y); uv+=(nz(p*30.-vec3f(0,U.tm.x*14.,0)).xy-.5)*h*.0055/(t*U.misc.y); }
   let f=textureLoad(fireT,vec2i(i.p.xy),0);
   return vec4f(textureSampleLevel(surfT,lin,uv,0.).xyz*f.w+f.xyz,1);
@@ -608,13 +602,13 @@ fn aces(x:vec3f)->vec3f{ return clamp(x*(2.51*x+.03)/(x*(2.43*x+.59)+.14),vec3f(
   return vec4f(c,1);
 }`;
 
-/* ───────────────────────── WGSL: Strömungssimulation ───────────────────────── */
+/* ───────────────────────── WGSL: fluid simulation ───────────────────────── */
 const SIM = /* wgsl */`
 fn cell3()->vec3f{ return U.d1.xyz/vec3f(GRID); }
 fn wp(c:vec3i)->vec3f{ return U.d0.xyz+(vec3f(c)+.5)*cell3(); }
 fn cl(c:vec3i)->vec3i{ return clamp(c,vec3i(0),GRID-1); }
 fn out(c:vec3u)->bool{ return any(vec3i(c)>=GRID); }
-// nächster Scheit zum Punkt: Abstand, Lage oben/unten, Speicherplatz, Oberflächenzelle
+// Nearest log to a point: distance, top/bottom position, state slot, surface cell
 fn nearLog(p:vec3f,marg:f32,skip:i32)->vec4f{
   var d=vec4f(9.,0.,-1.,0.); var nd=0; let nn=i32(U.misc.x);
   while(nd<nn){
@@ -625,7 +619,7 @@ fn nearLog(p:vec3f,marg:f32,skip:i32)->vec4f{
   }
   return d;
 }
-// Mauerwerk, Sockel und Sims als feste Hindernisse
+// Masonry, hearth and mantel as solid obstacles
 fn masonry(p:vec3f)->bool{
   let x=abs(p.x); if(p.y<.22&&x<1.32&&p.z<.6){ return true; } if(x<1.2&&p.y>1.225&&p.y<1.375&&p.z<.24&&p.z>0.){ return true; }
   if(p.z<0.&&x<1.25){ if(p.z>-.12){ let q=vec2f(p.x,p.y+.261); return x>.612||dot(q,q)>1.62; } return x>.612+.36*(p.z+.12)||p.z<-.612; }
@@ -638,36 +632,36 @@ fn CL(c:vec3i,x:i32,y:i32,z:i32)->f32{ return length(textureLoad(curl,cl(c+vec3i
   if(out(g)){ return; }
   let c=vec3i(g); let dt=U.tm.y; let t=U.tm.x; let p=wp(c); let u=(vec3f(c)+.5)/vec3f(GRID);
   let hm=cell3(); let hx=max(hm.x,max(hm.y,hm.z));
-  // Alte Felder liegen im Volumen des letzten Frames; die Advektion rechnet sie dabei gleich um
+  // The old fields live in the previous frame's volume; advection resamples them along the way
   let o0=U.d0P.xyz; let o1=U.d1P.xyz; let uo=(p-o0)/o1; let v0=textureSampleLevel(vel,lin,uo,0.).xyz; let q=(p-textureSampleLevel(vel,lin,(p-v0*dt*.5-o0)/o1,0.).xyz*dt-o0)/o1;
   var v=textureSampleLevel(vel,lin,q,0.).xyz; var s=textureSampleLevel(sca,lin,q,0.); if(any(q<vec3f(0))||any(q>vec3f(1))){ v=vec3f(0); s=vec4f(0,0,0,1); }
   if(masonry(p)){ textureStore(oV,g,vec4f(0)); textureStore(oS,g,vec4f(0,0,0,1)); return; }
   let inside=p.z<.02&&abs(p.x)<.63;
-  let str=U.fire.x; let air=str*select(max(U.par.w,2.),U.par.w,inside);   // je mehr Holz brennt, desto knapper wird die Luft pro Scheit
+  let str=U.fire.x; let air=str*select(max(U.par.w,2.),U.par.w,inside);   // the more wood burns, the less air each log gets
   let ld=textureLoad(sol,c,0); let d=ld.x; let top=mix(.30,1.,smoothstep(-.35,.75,ld.y));
-  // Gasphase: s = Temperatur, Ruß, Holzgas, Sauerstoff
+  // Gas phase: s = temperature, soot, wood gas, oxygen
   let n1=nz(vec3f(p.x*8.,p.y*5.-t*.5,p.z*9.+t*.35)).x; let n2=nz(vec3f(p.x*21.,p.y*9.-t*1.6,p.z*21.)).y; let gate=smoothstep(.30,.66,n1*.66+n2*.34);
   let SH=max(.026,1.5*hx);
   if(ld.z>=0.&&d<SH){
     let z=st[i32(ld.z)*NC+i32(ld.w)]; let sh=smoothstep(SH,.22*SH,d)*step(-.5*SH,d);
-    let gas=smoothstep(.42,.66,z.x)*sqrt(z.y)*(1.-.8*z.z);                        // Pyrolyse: heißes, trockenes Holz gast aus
+    let gas=smoothstep(.42,.66,z.x)*sqrt(z.y)*(1.-.8*z.z);                        // pyrolysis: hot, dry wood releases gas
     s.z+=dt*sh*gas*PYRO*(.026/SH)*air*top*mix(.04,1.2,gate); s.x=max(s.x,sh*smoothstep(.36,.75,z.x)*.40);
   }
   let bu=bedUV(p); let by=smoothstep(.055,.012,p.y-FLOOR);
   if(by>0.&&all(bu>vec2f(0))&&all(bu<vec2f(1))){ let z=st[BED*NC+i32(bu.x*f32(NA))*NR+i32(bu.y*f32(NR))]; let e=smoothstep(1.05,.6,length(bu*2.-1.)); s.z+=dt*by*e*smoothstep(.42,.8,z.x)*sqrt(z.y)*PYRO*.42*air*gate; s.x=max(s.x,by*e*smoothstep(.36,.8,z.x)*.40); }
   if(U.ign.w>0.){ let k=p-U.ign.xyz; let e=exp(-dot(k,k)/(hx*hx*4.+.0003))*U.ign.w; s.z+=dt*e*16.; s.x=max(s.x,e*.6); }
-  let R=min(min(s.z,s.w*.8),s.z*dt*BURN*smoothstep(.14,.30,s.x));                    // Reaktion braucht Gas, Sauerstoff und Zündtemperatur
+  let R=min(min(s.z,s.w*.8),s.z*dt*BURN*smoothstep(.14,.30,s.x));                    // the reaction needs gas, oxygen and ignition temperature
   s.z=(s.z-R)*exp(-dt*.5); s.w=s.w-R*.55; s.w+=(1.-s.w)*dt*1.8; if(c.z>=GRID.z-2){ s.w=1.; }
   s.x=min(max(s.x+R*HEAT-dt*(.10+.9*s.x+1.7*s.x*s.x),0.),1.25);
   s.y=max(s.y*exp(-dt*1.5)+R*.35+dt*.25*s.z*smoothstep(.25,.05,s.x),0.);
   if(U.par.z>0.){ s=vec4f(s.x*exp(-dt*14.),s.y,0.,1.); }
-  // Kräfte: Auftrieb, Wirbelverstärkung, Turbulenz, Zugluft
+  // Forces: buoyancy, vorticity confinement, turbulence, draft
   v.y+=dt*s.x*(8.5+3.*str);
   let oc=vec3i(uo*vec3f(GRID)); let gw=vec3f(CL(oc,1,0,0)-CL(oc,-1,0,0),CL(oc,0,1,0)-CL(oc,0,-1,0),CL(oc,0,0,1)-CL(oc,0,0,-1));
   v+=dt*.24*cross(gw/(length(gw)+1e-3),textureLoad(curl,cl(oc),0).xyz);
   let tn=nz(p*vec3f(15.,9.,15.)-vec3f(0,t*6.,t)).xyz-.5; v+=tn*dt*(7.+16.*U.fire.y)*smoothstep(.04,.4,s.x);
   let gust=(nz(vec3f(t*.9,2.,5.)).x-.5)*2.6+(nz(vec3f(t*2.7,8.,1.)).y-.5)*1.4; v.x+=dt*gust*U.fire.y*9.; if(p.z<.3&&abs(p.x)<.75){ v.z-=dt*(.5*s.x+abs(gust)*U.fire.y*1.5); }
-  if(inside){ v.x-=dt*p.x*2.2*smoothstep(.48,1.15,p.y); }   // Kaminzug
+  if(inside){ v.x-=dt*p.x*2.2*smoothstep(.48,1.15,p.y); }   // chimney draft
   if(U.poke.w>0.){ let k=p-U.poke.xyz; v+=(normalize(k+1e-4)*.8+vec3f(0,1.3,0))*exp(-dot(k,k)*90.)*U.poke.w; s.w=1.; }
   v*=exp(-dt*(.55+1.2*(1.-smoothstep(0.,.1,s.x))));
   let sp=length(v); v*=min(1.,4./max(sp,1e-4));
@@ -678,7 +672,7 @@ fn CL(c:vec3i,x:i32,y:i32,z:i32)->f32{ return length(textureLoad(curl,cl(c+vec3i
 const S_SOLID = SIM + /* wgsl */`
 @compute @workgroup_size(4,4,4) fn main(@builtin(global_invocation_id) g:vec3u){ if(out(g)){ return; }
   let h=cell3(); textureStore(oV,g,nearLog(wp(vec3i(g)),max(.05,2.*max(h.x,max(h.y,h.z))),-1)); }`;
-/* Ausbreitung auf dem Holz: Wärme aus dem Gas, von berührenden Scheiten und entlang der Oberfläche */
+/* Spread across the wood: heat from the gas, from touching logs and along the surface */
 const S_SURF = SIM + /* wgsl */`
 fn P(sl:i32,i:i32,j:i32)->f32{ return old[sl*NC+clamp(i,0,NA-1)*NR+((j+NR)%NR)].x; }
 @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) g:vec3u){
@@ -687,26 +681,26 @@ fn P(sl:i32,i:i32,j:i32)->f32{ return old[sl*NC+clamp(i,0,NA-1)*NR+((j+NR)%NR)].
   if(bed){ p=vec3f(-.40+.80*(f32(i)+.5)/f32(NA),.245,-.47+.34*(f32(j)+.5)/f32(NR)); }
   else{ let l=logs[li]; sl=i32(l.d.w); let a=(f32(j)+.5)/f32(NR)*2.*PI; let e2=cross(normalize(l.b.xyz-l.a.xyz),l.d.xyz); n=cos(a)*l.d.xyz+sin(a)*e2; p=mix(l.a.xyz,l.b.xyz,(f32(i)+.5)/f32(NA))+n*l.a.w; }
   var z=old[sl*NC+cell]; let T=z.x; var q=0.;
-  // Flammen streichen über die Oberfläche
+  // Flames sweep over the surface
   let h3=cell3(); let u=(p+n*max(.016,.8*max(h3.x,h3.z))-U.d0.xyz)/U.d1.xyz; if(all(u>vec3f(0))&&all(u<vec3f(1))){ q+=.27*max(textureSampleLevel(sca,lin,u,0.).x*1.15-T,0.); }
-  // Nachbarscheite: Kontakt und Strahlung auf kurze Distanz
+  // Neighboring logs: contact and short-range radiation
   { let m=nearLog(p+select(n*.018,vec3f(0,.06,0),bed),.05,select(li,-1,bed)); let lim=select(.034,.05,bed); if(m.z>=0.&&m.x<lim){ q+=select(.26,.12,bed)*smoothstep(lim,lim*.4,m.x)*max(old[i32(m.z)*NC+i32(m.w)].x-T,0.); } }
   if(!bed&&p.y<.36){ let b=bedUV(p); if(all(b>vec2f(0))&&all(b<vec2f(1))){ q+=.26*smoothstep(.36,.26,p.y)*max(-n.y,0.)*max(old[BED*NC+i32(b.x*f32(NA))*NR+i32(b.y*f32(NR))].x-T,0.); } }
-  // Kriechen der Brandfront
+  // Creeping burn front
   let up=select(P(sl,i,j-1),0.,bed&&j==0); let dn=select(P(sl,i,j+1),0.,bed&&j==NR-1);
   q+=.20*max(max(max(P(sl,i-1,j),P(sl,i+1,j)),max(up,dn)*.95)-T,0.)*(.6+.8*nz(vec3f(p*21.)).x);
   if(U.ign.w>0.){ let k=p-U.ign.xyz; q+=1.6*U.ign.w*exp(-dot(k,k)*420.); }
-  // Feuchte verzögert, brennendes Holz heizt sich selbst
+  // Moisture delays, burning wood heats itself
   q*=1.-.72*z.z; z.z=max(z.z-dt*smoothstep(.08,.5,T)*.22,0.);
   let fire=smoothstep(.42,.60,T)*smoothstep(0.,.10,z.y);
   z.x=clamp(T+dt*(q+fire*.75*max(1.05-T,0.)-(.075+.10*(1.-z.y))*T),0.,1.2);
   z.y=max(z.y-dt*fire*(.35+.65*U.fire.x)/BURNTIME,0.);
-  if(bed){ z.y=min(z.y+dt*.022*min(U.pos.w,1.),1.); }                                  // brennende Scheite füttern das Glutbett, sonst verglüht es
+  if(bed){ z.y=min(z.y+dt*.022*min(U.pos.w,1.),1.); }                                  // burning logs feed the ember bed, otherwise it fades
   if(U.par.z>0.){ z.x*=exp(-dt*14.); }
   z.w=max(z.w,smoothstep(.22,.62,z.x));
   st[sl*NC+cell]=z;
 }`;
-/* Mittelwerte je Scheit für die Holzphysik auf der CPU */
+/* Per-log averages for the wood physics on the CPU */
 const S_STAT = /* wgsl */`
 @compute @workgroup_size(16) fn main(@builtin(global_invocation_id) g:vec3u){ if(g.x>u32(BED)){ return; } var a=vec4f(0); for(var i=0;i<NC;i++){ let z=st[i32(g.x)*NC+i]; let b=smoothstep(.42,.60,z.x); a+=vec4f(z.y,z.x,b,0.); a.w=max(a.w,z.x); } stat[g.x]=vec4f(a.xyz/f32(NC),a.w); }`;
 const S_DIV = SIM + /* wgsl */`
@@ -725,8 +719,8 @@ fn V(c:vec3i)->vec3f{ return textureLoad(vel,cl(c),0).xyz; }
 @compute @workgroup_size(4,4,4) fn main(@builtin(global_invocation_id) g:vec3u){ if(out(g)){ return; } let c=vec3i(g);
   let h=.5/cell3(); let x=(V(c+vec3i(1,0,0))-V(c-vec3i(1,0,0)))*h.x; let y=(V(c+vec3i(0,1,0))-V(c-vec3i(0,1,0)))*h.y; let z=(V(c+vec3i(0,0,1))-V(c-vec3i(0,0,1)))*h.z;
   textureStore(oV,g,vec4f(y.z-z.y,z.x-x.z,x.y-y.x,0)); }`;
-/* Licht: jede leuchtende Zelle gehört zur nächsten von vier Gruppen (k-Means). Gruppen liefern Stärke und Schwerpunkt,
-   dazu je 32 zufällige echte Flammenorte, auf die das Raytracing seine Schattenstrahlen schießt. */
+/* Light: every glowing cell belongs to the nearest of four clusters (k-means). Clusters provide intensity and centroid,
+   plus 32 random real flame positions each that the ray tracer aims its shadow rays at. */
 const S_SUM = SIM + /* wgsl */`
 @compute @workgroup_size(4,4,4) fn main(@builtin(global_invocation_id) g:vec3u){ let r=rnd3(vec3u(g.xy,g.z+1024u*u32(U.tm.z))); let c=vec3i(g)*2+vec3i(r*1.999); if(any(vec3i(g)*2>=GRID)||any(c>=GRID)){ return; }
   let f=flameDen(textureLoad(sca,c,0).x); let e=u32(f*16.+r.x); if(e==0u){ return; } let p=wp(c);
@@ -752,7 +746,7 @@ const S_SPARK = /* wgsl */`
     let u=(s.p.xyz-U.d0.xyz)/U.d1.xyz; var a=vec3f(0,-1.1,0);
     if(all(u>vec3f(0))&&all(u<vec3f(1))){ let f=textureSampleLevel(vel,lin,u,0.).xyz; a=(f*1.15-s.v.xyz)*3.2; }
     a+=(nz(s.p.xyz*14.+vec3f(0,0,U.tm.x*2.+f32(i))).xyz-.5)*16.;
-    a.z-=smoothstep(-.22,-.06,s.p.z)*9.+smoothstep(.65,.95,s.p.y)*smoothstep(-.34,-.14,s.p.z)*14.; a.y+=smoothstep(.75,1.,s.p.y)*3.;   // Kaminzug
+    a.z-=smoothstep(-.22,-.06,s.p.z)*9.+smoothstep(.65,.95,s.p.y)*smoothstep(-.34,-.14,s.p.z)*14.; a.y+=smoothstep(.75,1.,s.p.y)*3.;   // chimney draft
     var v=s.v.xyz+a*dt; var p=s.p.xyz+v*dt;
     if(p.y<.225){ p.y=.225; v=v*vec3f(.6,-.3,.6); }
     if(p.z<-.61){ p.z=-.61; v.z=abs(v.z)*.3; }
@@ -764,7 +758,7 @@ const S_SPARK = /* wgsl */`
   parts[i]=s;
 }`;
 
-/* ───────────────────────── Szene aufbauen ───────────────────────── */
+/* ───────────────────────── Build the scene ───────────────────────── */
 const M = {stone:6,oak:7,iron:8,coal:10,wood:11,brass:12,wax:13,book:14,rug:15,paint:16,vase:18,chair:19,leaf:20};
 let seed = 20261;
 const rand = () => (seed = seed*16807%2147483647)/2147483647;
@@ -782,7 +776,7 @@ const ball = (m,c,r) => prims.push({d:[...c,m,r,0,0,2,0,0,rand(),0],lo:c.map(v=>
 
 group(()=>{ box(M.stone,[0,.09,.30],[1.32,.13,.30],.014); });
 group(()=>{ box(M.oak,[0,1.30,.115],[1.20,.075,.125],.016); for(const s of [-1,1]){ box(M.oak,[s*.96,1.165,.07],[.06,.06,.07],.012); box(M.oak,[s*.96,1.06,.04],[.05,.05,.04],.012); } });
-group(()=>{ // Kaminsims: Bücher, Kerzen, Vase
+group(()=>{ // Mantel: books, candles, vase
   let x=-1.02; for(const [w,h] of [[.022,.115],[.016,.10],[.027,.125],[.019,.108],[.023,.12]]){ box(M.book,[x+w,1.375+h,.10],[w,h,.075],.004); x+=2*w+.002; }
   box(M.book,[x+.10,1.392,.11],[.10,.016,.07],.004,.12); box(M.book,[x+.10,1.42,.11],[.085,.012,.062],.004,-.1);
   for(const [cx,h] of [[.52,.19],[.63,.13]]){ cyl(M.brass,[cx,1.375,.12],[cx,1.385,.12],.042); cyl(M.brass,[cx,1.385,.12],[cx,1.42,.12],.012); cyl(M.brass,[cx,1.42,.12],[cx,1.43,.12],.026); cyl(M.wax,[cx,1.43,.12],[cx,1.43+h,.12],.014); cyl(M.iron,[cx,1.43+h,.12],[cx+.002,1.445+h,.12],.0015); }
@@ -790,43 +784,43 @@ group(()=>{ // Kaminsims: Bücher, Kerzen, Vase
   for(let i=0;i<7;i++){ const a=i*2.4,r=.05+.06*rand(),y=1.74+.16*rand(),e=[.96+Math.cos(a)*r*1.5,y,.12+Math.sin(a)*r*.6]; cyl(M.leaf,[.96,1.57,.12],e,.0022); ball(M.leaf,e,.013+.008*rand()); ball(M.leaf,[(.96+e[0])/2+.01,y-.09,(.12+e[2])/2],.010); }
 });
 group(()=>{ const y=1.86; box(M.paint,[0,y,.012],[.40,.27,.010],.002); for(const s of [-1,1]){ box(M.oak,[s*.425,y,.020],[.028,.326,.020],.008); box(M.oak,[0,y+s*.298,.020],[.41,.028,.020],.008); } });
-group(()=>{ // Feuerböcke
+group(()=>{ // Andirons
   for(const s of [-1,1]){ const x=s*.40; cyl(M.iron,[x,.22,-.06],[x,.47,-.06],.013); ball(M.brass,[x,.495,-.06],.030); cyl(M.iron,[x-.07,.228,-.03],[x,.27,-.06],.010); cyl(M.iron,[x+.07,.228,-.03],[x,.27,-.06],.010); cyl(M.iron,[x,.29,-.06],[x*.92,.29,-.50],.011); cyl(M.iron,[x*.92,.22,-.50],[x*.92,.30,-.50],.011); }
 });
 group(()=>{ for(let i=0;i<46;i++){ const a=rand()*6.283,q=Math.sqrt(rand()),r=.017+.021*rand(); ball(M.coal,[Math.cos(a)*q*.36,.222+r*.55+.035*(1-q),-.30+Math.sin(a)*q*.155],r); } });
-const STACK=[]; // Holzstapel links: echte, brennbare Scheite
+const STACK=[]; // Wood stack on the left: real, burnable logs
 for(let row=0;row<7;row++) for(let i=0;i<10-row%2;i++){ const q=.058+.008*rand(),x=-2.80+(i+.5*(row%2))*.139,y=.067+row*.112,z=-.02+.07*rand(); STACK.push([[x,y,-.385],[x+.01*(rand()-.5),y,z-.04],q]); }
 group(()=>{ for(const z of [-.36,-.06]) cyl(M.iron,[-1.42,0,z],[-1.42,.98,z],.011); cyl(M.iron,[-1.42,.98,-.36],[-1.42,.98,-.06],.011); });
-group(()=>{ // Kaminbesteck
+group(()=>{ // Fireplace tools
   const x=1.02,z=.27; cyl(M.iron,[x,.22,z],[x,.235,z],.085); cyl(M.iron,[x,.23,z],[x,.86,z],.009); ball(M.brass,[x,.885,z],.026); cyl(M.iron,[x-.09,.77,z],[x+.09,.77,z],.006);
   for(const s of [-1,1]){ cyl(M.iron,[x+s*.085,.31,z+.012],[x+s*.085,.80,z+.012],.0055); cyl(M.brass,[x+s*.085,.80,z+.012],[x+s*.085,.89,z+.012],.011); }
   box(M.iron,[x-.085,.295,z+.012],[.042,.055,.006],.005); cyl(M.iron,[x+.085,.31,z+.012],[x+.12,.335,z+.012],.0055);
 });
-group(()=>{ // Fensterrahmen
+group(()=>{ // Window frame
   const x=2.02,y=1.55,z=-.43; for(const s of [-1,1]){ box(M.oak,[x+s*.445,y,z],[.035,.66,.035],.006); box(M.oak,[x,y+s*.625,z],[.42,.035,.035],.006); } box(M.oak,[x,y,z],[.016,.60,.016],.004); for(const s of [-.2,.2]) box(M.oak,[x,y+s,z],[.42,.012,.014],.004); box(M.oak,[x,.895,-.40],[.53,.022,.085],.008);
 });
 group(()=>{ box(M.rug,[-.1,.007,1.50],[1.2,.007,.72],.005); });
-group(()=>{ // Sessel
+group(()=>{ // Armchair
   const o=[2.02,1.42],a=.78,c=Math.cos(a),s=Math.sin(a),P=(x,y,z)=>[o[0]+c*x+s*z,y,o[1]-s*x+c*z];
   box(M.chair,P(0,.24,0),[.36,.12,.36],.05,a); box(M.chair,P(0,.41,-.04),[.275,.075,.34],.06,a); box(M.chair,P(0,.66,.33),[.35,.42,.10],.09,a); box(M.chair,P(0,.72,.22),[.26,.27,.07],.065,a);
   for(const q of [-1,1]){ box(M.chair,P(q*.36,.37,-.02),[.085,.25,.385],.075,a); for(const r of [-1,1]) cyl(M.oak,P(q*.31,0,r*.30),P(q*.30,.14,r*.29),.020); }
 });
 
-/* ───────────────────────── Holzphysik ─────────────────────────
-   Jeder Scheit ist ein Stab aus zwei Massepunkten (Position-Based Dynamics) mit Kapselkollision, Reibung und Schlafzustand. */
+/* ───────────────────────── Wood physics ─────────────────────────
+   Each log is a rod of two point masses (position-based dynamics) with capsule collision, friction and a sleep state. */
 const Wood = (()=>{
   const HW=.62,FY=.22,AYC=-.261,AR=1.281,ZP=-.12,ZB=-.62,H=1/150;
   const list=[], fixed=[], BASE=[]; let acc=0, sd=0;
   const mk=(a,b,r,o={})=>({a,b,pa:[...a],pb:[...b],r,r0:r,rw:r,L:Math.hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2]),seed:(sd+=5.7)%180,age:0,fuel:1,slot:-1,ref:null,awake:true,still:0,up:0,fix:false,hit:0,...o});
-  // Grundscheite, Feuerböcke, Kaminbesteck
+  // Base logs, andirons, fireplace tools
   for(const [a,b,r] of [[[-.43,.378,-.41],[.41,.368,-.42],.072],[[-.39,.360,-.19],[.43,.362,-.17],.060],[[-.30,.465,-.35],[.31,.478,-.23],.052]]) BASE.push([a,b,r]);
   for(const s of [-1,1]){ fixed.push(mk([s*.4,.22,-.06],[s*.4,.48,-.06],.022,{fix:true,awake:false}),mk([s*.4,.29,-.06],[s*.368,.29,-.5],.012,{fix:true,awake:false})); }
   fixed.push(mk([1.02,.22,.27],[1.02,.87,.27],.05,{fix:true,awake:false}));
   for(const z of [-.36,-.06]) fixed.push(mk([-1.42,0,z],[-1.42,.98,z],.018,{fix:true,awake:false}));
-  // gedrehte Quader: Mitte, Halbmaße, cos, sin
+  // Rotated boxes: center, half extents, cos, sin
   const ca=Math.cos(.78),sa=Math.sin(.78);
   const boxes=[[0,-.39,-.05,1.32,.61,.65,1,0],[0,1.30,.115,1.2,.075,.125,1,0],[2.02,.25,1.42,.43,.38,.40,ca,sa],[2.02+.33*sa,.6,1.42+.33*ca,.35,.48,.10,ca,sa],[-.1,-.49,1.5,1.2,.504,.72,1,0]];
-  // Verschiebt den Punkt s (0..1) des Stabs um Tiefe d entlang n und bremst tangential
+  // Moves point s (0..1) of the rod by depth d along n and applies tangential friction
   function push(l,s,nx,ny,nz,d,mu){
     const u=1-s,k=d/(u*u+s*s); l.a[0]+=nx*k*u; l.a[1]+=ny*k*u; l.a[2]+=nz*k*u; l.b[0]+=nx*k*s; l.b[1]+=ny*k*s; l.b[2]+=nz*k*s;
     let tx=(l.a[0]-l.pa[0])*u+(l.b[0]-l.pb[0])*s,ty=(l.a[1]-l.pa[1])*u+(l.b[1]-l.pb[1])*s,tz=(l.a[2]-l.pa[2])*u+(l.b[2]-l.pb[2])*s; const n=tx*nx+ty*ny+tz*nz; tx-=n*nx; ty-=n*ny; tz-=n*nz;
@@ -847,7 +841,7 @@ const Wood = (()=>{
       if(z<r){
         const ax=Math.abs(x);
         if(ax<1.25+r){
-          const R=Math.hypot(x,y-AYC), ex=ax-(HW-r), ey=R-(AR-r); // Überstand über die Bogenöffnung
+          const R=Math.hypot(x,y-AYC), ex=ax-(HW-r), ey=R-(AR-r); // overlap beyond the arch opening
           if(z>ZP-r){ if(ex>0||ey>0){ const dz=r-z, dp=Math.max(ex,ey);
               if(z<ZP&&ex<=0&&z+r-ZP<ey) push(l,s,0,0,-1,z+r-ZP,M);
               else if(dz<dp) push(l,s,0,0,1,dz,M); else { if(ex>0){ push(l,s,-Math.sign(x),0,0,Math.min(ex,.05),M); } if(ey>0) push(l,s,-x/R,-(y-AYC)/R,0,Math.min(ey,.05),M); } P(); } }
@@ -858,7 +852,7 @@ const Wood = (()=>{
     }
   }
   const cl=v=>v<0?0:v>1?1:v;
-  function pair(p,q,first){ // nächste Punkte zweier Strecken
+  function pair(p,q,first){ // closest points of two segments
     const ux=p.b[0]-p.a[0],uy=p.b[1]-p.a[1],uz=p.b[2]-p.a[2],vx=q.b[0]-q.a[0],vy=q.b[1]-q.a[1],vz=q.b[2]-q.a[2],wx=p.a[0]-q.a[0],wy=p.a[1]-q.a[1],wz=p.a[2]-q.a[2];
     const A=ux*ux+uy*uy+uz*uz,E=vx*vx+vy*vy+vz*vz,F=vx*wx+vy*wy+vz*wz,C=ux*wx+uy*wy+uz*wz,B=ux*vx+uy*vy+uz*vz,D=A*E-B*B;
     let s=D>1e-6*A*E?cl((B*F-C*E)/D):.5,t=(B*s+F)/E; if(t<0){ t=0; s=cl(-C/A); } else if(t>1){ t=1; s=cl((B-C)/A); }
@@ -884,22 +878,22 @@ const Wood = (()=>{
     return knock;
   }
   function fly(l,dt){ const f=l.fly; f.t+=dt/(f.fa?1.1:.5); if(f.fa&&f.t<1){ const t=f.t*f.t*(3-2*f.t),u=1-t; for(const [p,s,q] of [[l.a,f.fa,f.a],[l.b,f.fb,f.b]]) for(let i=0;i<3;i++) p[i]=u*u*s[i]+2*u*t*(i===0?q[0]:i===1?.82:.5+(q[2]-f.a[2]))+t*t*q[i]; return; }
-    const k=Math.max(0,1-f.t),z=1.05*k,y=.30*k+.22*Math.sin(Math.PI*k)*k; // Bogen durch die Öffnung
+    const k=Math.max(0,1-f.t),z=1.05*k,y=.30*k+.22*Math.sin(Math.PI*k)*k; // arc through the opening
     const top=Math.min(f.a[1]+y,f.a[2]+z>-.2&&f.a[2]+z<.3?.90:9); for(const [p,q,o] of [[l.a,f.a,1],[l.b,f.b,-1]]){ p[0]=q[0]*(1-.4*k); p[1]=top+o*.05*k; p[2]=q[2]+z; }
     if(f.t>=1){ l.a=[...f.a]; l.b=[...f.b]; l.L=Math.hypot(...l.a.map((v,i)=>v-l.b[i])); l.pa=[...l.a]; l.pb=[...l.b]; l.pa[1]+=1.2*H; l.pb[1]+=1.2*H; l.fly=null; l.awake=true; } }
   const inside=l=>!l.fly&&l.a[2]+l.b[2]<-.06&&Math.abs(l.a[0]+l.b[0])<1.3;
   const wakeNear=l=>{ for(const q of list) if(!q.fix&&!q.fly&&Math.hypot(q.a[0]+q.b[0]-l.a[0]-l.b[0],q.a[1]+q.b[1]-l.a[1]-l.b[1],q.a[2]+q.b[2]-l.a[2]-l.b[2])<1.1){ q.awake=true; q.still=0; q.up=0; } };
-  // Höhe, auf der ein Scheit an dieser Stelle aufliegen würde
+  // Height at which a log would come to rest at this spot
   function rest(a,b,r,y){
     for(const l of list){ const p=l.fly?l.fly.a:l.a,q=l.fly?l.fly.b:l.b,ux=q[0]-p[0],uz=q[2]-p[2],uu=ux*ux+uz*uz+1e-6,R=r+l.r+.004;
       for(let i=0;i<7;i++){ const x=a[0]+(b[0]-a[0])*i/6,z=a[2]+(b[2]-a[2])*i/6,s=Math.max(0,Math.min(1,((x-p[0])*ux+(z-p[2])*uz)/uu)),d2=(x-p[0]-ux*s)**2+(z-p[2]-uz*s)**2; if(d2<R*R) y=Math.max(y,p[1]+(q[1]-p[1])*s+Math.sqrt(R*R-d2)); } }
     return y;
   }
-  // Solange im Feuerraum Platz ist, fliegt der Scheit hinein; danach fällt er vorn auf den Berg und rollt ins Zimmer
+  // While the firebox has room the log flies in; after that it drops onto the heap in front and rolls into the room
   const at=(x,z,w,y0,r,L)=>{ const cx=Math.cos(w)*L/2,cz=Math.sin(w)*L/2,a=[x-cx,0,z-cz],b=[x+cx,0,z+cz]; a[1]=b[1]=rest(a,b,r,y0); return {a,b,y:a[1]}; };
-  function place(r,L){ // tiefste freie Stelle im Feuerraum
+  function place(r,L){ // lowest free spot in the firebox
     let best=null; for(let i=0;i<14;i++){ const z=-.48+.34*Math.random(),m=.60+.36*Math.min(0,z+.12)-L/2-r-.02,s=at((Math.random()*2-1)*Math.max(0,m),z,(Math.random()-.5)*.36,FY+r,r,L); if(!best||s.y<best.y) best=s; } return best; }
-  // Holz aus dem Zimmer rutscht nach, sobald im Feuerraum Platz ist: zuerst der oberste Scheit des Haufens
+  // Wood from the room moves up as soon as the firebox has space: topmost log of the heap first
   function refill(){
     let l=null; for(const q of list) if(!q.awake&&!q.fly&&!q.pile&&!(q.warm>.2)&&!inside(q)&&(!l||q.a[1]+q.b[1]>l.a[1]+l.b[1])) l=q; if(!l) return;
     const s=place(l.r,l.L); if(s.y+l.r>.93) return; if(l.a[0]>l.b[0]) [s.a,s.b]=[s.b,s.a];
@@ -909,7 +903,7 @@ const Wood = (()=>{
     const r=.040+.016*Math.random(),L=.38+.13*Math.random(),spot=(x,z,w,y0)=>at(x,z,w,y0,r,L),best=place(r,L);
     let l; if(best.y+r<.93){ l=mk([...best.a],[...best.b],r,{awake:false,sp:0,fly:{a:best.a,b:best.b,t:0}}); fly(l,0); }
     else{ const s=spot((Math.random()-.5)*.9,.40+.22*Math.random(),(Math.random()-.5)*1.1,.45); s.a[1]=s.b[1]=Math.min(2.6,s.y+.16); s.a[1]+=.05*(Math.random()-.5); l=mk(s.a,s.b,r,{sp:1}); const vx=(Math.random()-.5)*.6*H,vz=(Math.random()*.9-.25)*H; for(const p of [l.pa,l.pb]){ p[0]-=vx; p[2]-=vz; } }
-    if(list.filter(q=>!q.pile).length>=300){ const o=list.find(q=>!q.base&&!q.pile)||list[0]; list.splice(list.indexOf(o),1); wakeNear(o); } // älteste Scheite zerfallen zu Asche
+    if(list.filter(q=>!q.pile).length>=300){ const o=list.find(q=>!q.base&&!q.pile)||list[0]; list.splice(list.indexOf(o),1); wakeNear(o); } // the oldest logs crumble to ash
     list.push(l);
   }
   function stack(){ for(const [a,b,r] of BASE){ const k=.75*r/Math.hypot(...a.map((v,i)=>v-b[i])),m=(p,q)=>p.map((v,i)=>v+(q[i]-v)*k); list.push(mk(m(a,b),m(b,a),r,{age:1,hit:1,sp:0,base:true})); } list.push(mk([-.29,.60,-.22],[.18,.60,-.36],.046,{age:1,hit:1,sp:0,base:true})); }
@@ -930,12 +924,12 @@ const cv = $('c'), msg = $('msg');
 function fail(h,p){ msg.hidden=false; msg.firstChild.textContent=h; msg.lastChild.textContent=p; document.body.classList.remove('idle'); }
 
 async function start(){
-  if(!navigator.gpu) return fail('Dieser Browser kann kein WebGPU','Öffne die Seite in einem aktuellen Chrome, Edge oder Safari (ab Version 26). Unter Linux muss WebGPU eventuell erst aktiviert werden.');
+  if(!navigator.gpu) return fail('This browser does not support WebGPU','Open this page in a current version of Chrome, Edge or Safari (26 or later). On Linux, WebGPU may need to be enabled first.');
   const ad = await navigator.gpu.requestAdapter({powerPreference:'high-performance'});
-  if(!ad) return fail('Keine passende Grafikkarte gefunden','WebGPU ist vorhanden, bekommt aber keinen Zugriff auf die GPU. Prüfe, ob die Hardwarebeschleunigung im Browser eingeschaltet ist.');
+  if(!ad) return fail('No suitable graphics card found','WebGPU is available but cannot access the GPU. Check that hardware acceleration is enabled in your browser.');
   const dev = await ad.requestDevice();
   let dead = false;
-  dev.lost.then(i=>{ dead=true; if(i.reason!=='destroyed') fail('Die Verbindung zur Grafikkarte ist abgebrochen','Lade die Seite neu, um das Feuer wieder anzuzünden.'); });
+  dev.lost.then(i=>{ dead=true; if(i.reason!=='destroyed') fail('Lost connection to the graphics card','Reload the page to light the fire again.'); });
   dev.onuncapturederror = e => console.error(e.error.message);
   const ctx = cv.getContext('webgpu'), fmt = navigator.gpu.getPreferredCanvasFormat();
   ctx.configure({device:dev,format:fmt,alphaMode:'opaque'});
@@ -958,7 +952,7 @@ async function start(){
     {binding:3,visibility:CF,texture:{viewDimension:'3d'}},{binding:4,visibility:CF,sampler:{}},{binding:5,visibility:CF,sampler:{}},{binding:6,visibility:CF,buffer:{type:'read-only-storage'}},{binding:7,visibility:CF,buffer:{type:'read-only-storage'}}]});
   const B0 = dev.createBindGroup({layout:L0,entries:[ub,pb,gbf].map((buffer,binding)=>({binding,resource:{buffer}})).concat([{binding:3,resource:nt.createView()},{binding:4,resource:samp('repeat')},{binding:5,resource:samp('clamp-to-edge')},{binding:6,resource:{buffer:logB}},{binding:7,resource:{buffer:nodeB}}])});
 
-  // Bindungen knapp beschreiben: "name:typ", daraus entstehen Layout und WGSL-Deklaration
+  // Compact binding description: "name:type" yields both the layout and the WGSL declaration
   const LS='struct Lights{I:vec4f,P:array<vec4f,4>,acc:array<atomic<u32>,16>,smp:array<atomic<u32>,128>}\n', LR='struct Lights{I:vec4f,P:array<vec4f,4>,acc:array<u32,16>,smp:array<u32,128>}\n', PS='struct Part{p:vec4f,v:vec4f}\n';
   const T = {
     tf:['var $:texture_2d<f32>;',{texture:{}}], tu:['var $:texture_2d<u32>;',{texture:{sampleType:'uint'}}], t3:['var $:texture_3d<f32>;',{texture:{viewDimension:'3d'}}],
@@ -982,19 +976,19 @@ async function start(){
   }
   const bind = (o,...r)=>dev.createBindGroup({label:o.name,layout:o.layout,entries:r.map((x,binding)=>({binding,resource:x instanceof GPUBuffer?{buffer:x}:x}))});
   const add={color:{srcFactor:'one',dstFactor:'one'},alpha:{srcFactor:'zero',dstFactor:'one'}}, mixA={color:{srcFactor:'src-alpha',dstFactor:'one'},alpha:{srcFactor:'zero',dstFactor:'one'}};
-  const gbufP=pass('gbuffer','outG:wu st:sr',SCENE+SURF+MATERIAL+P_GBUF), lightP=pass('licht','gb0:tu gb1:tu hA:tf hB:tf hC:tf oA:w2 oB:w2 oC:w2 lights:lr',SCENE+P_LIGHT), denP=pass('entrauschen','gb0:tu hA:tf hB:tf hC:tf oA:w2 oB:w2 oC:w2',P_DENOISE);
-  const shadeP=pass('shading','gb0:tu fA:tf fB:tf fC:tf sca:t3 lights:lr st:sr',FSQ+SCENE+SURF+P_SHADE,{}), taaP=pass('taa','gb0:tu litT:tf hist:tf',FSQ+P_TAA,{}), fireP=pass('flammen','gb0:tu sca:t3',FSQ+P_FIRE,{});
-  const sparkP=pass('funken','gb0:tu parts:pr',P_SPARK,{vs:1,blend:add,top:'triangle-strip'}), combP=pass('mischen','surfT:tf fireT:tf sca:t3',FSQ+P_COMB,{});
-  const downP=pass('bloom-ab','src:tf',FSQ+P_DOWN,{}), upP=pass('bloom-auf','src:tf',FSQ+P_UP,{blend:mixA}), finP=pass('ausgabe','hdrT:tf bloomT:tf',FSQ+P_FINAL,{fmt});
-  const advS=pass('advektion','vel:t3 sca:t3 curl:t3 sol:t3 oV:w3 oS:w3 st:sr',S_ADV), surS=pass('holzbrand','sca:t3 old:sr st:sw',S_SURF), staS=pass('holzwerte','st:sr stat:sw',S_STAT), solS=pass('scheite','oV:w3',S_SOLID), divS=pass('divergenz','vel:t3 oD:w3r',S_DIV), jacS=pass('druck','pre:t3r dvg:t3r oP:w3r',S_JAC), proS=pass('projektion','vel:t3 pre:t3r oV:w3',S_PROJ);
-  const curS=pass('rotation','vel:t3 oV:w3',S_CURL), sumS=pass('lichtsumme','sca:t3 L:lw',S_SUM), litS=pass('lichtwert','L:lw',S_LIT), spaS=pass('funkenflug','vel:t3 parts:pw st:sr',S_SPARK);
+  const gbufP=pass('gbuffer','outG:wu st:sr',SCENE+SURF+MATERIAL+P_GBUF), lightP=pass('light','gb0:tu gb1:tu hA:tf hB:tf hC:tf oA:w2 oB:w2 oC:w2 lights:lr',SCENE+P_LIGHT), denP=pass('denoise','gb0:tu hA:tf hB:tf hC:tf oA:w2 oB:w2 oC:w2',P_DENOISE);
+  const shadeP=pass('shading','gb0:tu fA:tf fB:tf fC:tf sca:t3 lights:lr st:sr',FSQ+SCENE+SURF+P_SHADE,{}), taaP=pass('taa','gb0:tu litT:tf hist:tf',FSQ+P_TAA,{}), fireP=pass('flames','gb0:tu sca:t3',FSQ+P_FIRE,{});
+  const sparkP=pass('sparks','gb0:tu parts:pr',P_SPARK,{vs:1,blend:add,top:'triangle-strip'}), combP=pass('composite','surfT:tf fireT:tf sca:t3',FSQ+P_COMB,{});
+  const downP=pass('bloom-down','src:tf',FSQ+P_DOWN,{}), upP=pass('bloom-up','src:tf',FSQ+P_UP,{blend:mixA}), finP=pass('output','hdrT:tf bloomT:tf',FSQ+P_FINAL,{fmt});
+  const advS=pass('advect','vel:t3 sca:t3 curl:t3 sol:t3 oV:w3 oS:w3 st:sr',S_ADV), surS=pass('burn','sca:t3 old:sr st:sw',S_SURF), staS=pass('log-stats','st:sr stat:sw',S_STAT), solS=pass('solids','oV:w3',S_SOLID), divS=pass('divergence','vel:t3 oD:w3r',S_DIV), jacS=pass('pressure','pre:t3r dvg:t3r oP:w3r',S_JAC), proS=pass('project','vel:t3 pre:t3r oV:w3',S_PROJ);
+  const curS=pass('curl','vel:t3 oV:w3',S_CURL), sumS=pass('light-sum','sca:t3 L:lw',S_SUM), litS=pass('light-resolve','L:lw',S_LIT), spaS=pass('spark-motion','vel:t3 parts:pw st:sr',S_SPARK);
   await Promise.all(jobs);
 
   const vel=[tex3('rgba16float'),tex3('rgba16float')], sca=[tex3('rgba16float'),tex3('rgba16float')], pre=[tex3('r32float'),tex3('r32float')], dvg=tex3('r32float'), curl=tex3('rgba16float'), sol=tex3('rgba16float');
   const sim=[0,1].map(i=>({adv:bind(advS,vel[0],sca[i],curl,sol,vel[1],sca[1-i],stB), sur:bind(surS,sca[1-i],oldB,stB),sum:bind(sumS,sca[1-i],lightB)}));
   const bSol=bind(solS,sol), bDiv=bind(divS,vel[1],dvg), bJac=[0,1].map(i=>bind(jacS,pre[i],dvg,pre[1-i])), bPro=bind(proS,vel[1],pre[0],vel[0]), bCur=bind(curS,vel[0],curl), bLit=bind(litS,lightB), bSpa=bind(spaS,vel[0],partB,stB), bSta=bind(staS,stB,statB);
 
-  /* Bildgrößenabhängige Ressourcen */
+  /* Resolution-dependent resources */
   let W=0,H=0,R=null,quality=1,fresh=true; const LV=6;
   function resize(){
     const dpr=Math.min(devicePixelRatio||1,2), cw=Math.max(2,Math.round(cv.clientWidth*dpr)), ch=Math.max(2,Math.round(cv.clientHeight*dpr));
@@ -1013,34 +1007,34 @@ async function start(){
       down:bl.map((_,i)=>bind(downP,i?bl[i-1]:hdr)), up:bl.map(b=>bind(upP,b)), fin:bind(finP,hdr,bl[0])};
   }
 
-  /* Kamera, Scheite, Eingaben */
+  /* Camera, logs, input */
   const cam={yaw:-.16,pitch:.085,dist:3.5}, goal={...cam}, LIM={yaw:.72,pmin:-.10,pmax:.62,dmin:1.0,dmax:3.9};
   let logsDirty=true,pokeAmt=0,pokePos=[0,.42,-.25],boost=0,settle=0,burst=0;
   const val=id=>+$(id).value/100;
   function poke(at,k=1){ pokePos=at; pokeAmt=1.5*k; boost=Math.min(1.4,boost+1.1*k); burst=Math.max(burst,1.2*k); snd.poke(k); }
   function addLog(){ Wood.add(); }
-  /* Scheite sortieren, BVH bauen und hochladen */
+  /* Sort logs, build and upload the BVH */
   const free=Array.from({length:MAXL},(_,i)=>MAXL-1-i), owner=new Map();
   const cells=moist=>{ const a=new Float32Array(CELLS*4); for(let i=0;i<CELLS;i++) a.set([0,1,moist*(.7+.6*Math.random()),0],i*4); return a; };
-  function slots(){ // feste Speicherplätze, damit der Brandzustand am Scheit klebt
+  function slots(){ // fixed slots so that the burn state sticks to its log
     const now=new Set(Wood.list); for(const [l,s] of owner) if(!now.has(l)){ owner.delete(l); free.push(s); }
     for(const l of Wood.list){ if(l.slot<0){ l.slot=free.pop(); l.born=fr; owner.set(l,l.slot); dev.queue.writeBuffer(stB,l.slot*CELLS*16,cells(l.base?.25:.45)); }
       const ax=l.b.map((v,i)=>(v-l.a[i])/l.L); let q=l.ref||(Math.abs(ax[1])<.8?[0,1,0]:[1,0,0]); const d=q[0]*ax[0]+q[1]*ax[1]+q[2]*ax[2]; q=q.map((v,i)=>v-ax[i]*d); const m=Math.hypot(...q)||1; l.ref=q.map(v=>v/m); }
   }
   let reading=false,ember=0,load=0,burning=0,wasLit=false,quench=0,ignT=0,ignPos=[0,0,0];
   function readStats(){ const at=fr; reading=true; readB.mapAsync(GPUMapMode.READ).then(()=>{ const a=new Float32Array(readB.getMappedRange()); let w=0,wo=0; for(const l of Wood.list) if(l.slot>=0&&l.born<at-1){ l.fuel=a[l.slot*4]; l.hot=a[l.slot*4+2]; l.warm=a[l.slot*4+3]; if(Wood.inside(l)) w+=l.hot*.55; else wo+=l.hot*.55; } const e=a[MAXL*4+2]*.8+w+wo; burning+=(w-burning)*.3; ember+=(Math.min(1.6,e)-ember)*.3; load+=(e-load)*.3; readB.unmap(); reading=false; },()=>{ reading=false; }); }
-  /* Löschen, Zündpunkt wählen, anzünden */
-  const HELP=$('help').innerHTML, KEY='kamin-zuendpunkt'; let picking=false, spot=[-.24,.41,-.14];
+  /* Extinguish, pick ignition point, ignite */
+  const HELP=$('help').innerHTML, KEY='vibeplace-ignition-point'; let picking=false, spot=[-.24,.41,-.14];
   try{ const s=JSON.parse(localStorage.getItem(KEY)); if(Array.isArray(s)&&s.length===3&&s.every(Number.isFinite)) spot=s; }catch{}
   function ignite(p){ ignPos=snap(p)||p; ignT=2.6; snd.match(); }
   function snap(p){ let best=null,bd=.6; for(const l of Wood.list){ if(l.fly) continue; const b=l.b.map((v,i)=>v-l.a[i]),q=p.map((v,i)=>v-l.a[i]),s=Math.max(.04,Math.min(.96,(q[0]*b[0]+q[1]*b[1]+q[2]*b[2])/(l.L*l.L))),c=l.a.map((v,i)=>v+b[i]*s),d=p.map((v,i)=>v-c[i]),m=Math.hypot(...d)||1,o=c.map((v,i)=>v+d[i]/m*(l.r+.006)); if(m-l.r<bd){ bd=m-l.r; best=o; } } return best; }
-  function pickAt(x,y){ // erster Treffer auf Holz, im Kamin oder im Zimmer
+  function pickAt(x,y){ // first hit on wood, in the fireplace or in the room
     const d=rayAt(x,y); let t=.15;
     for(let i=0;i<160;i++){ const p=B.pos.map((o,k)=>o+d[k]*t),X=Math.abs(p[0]),c=Math.min(.1,clearance(p)); if(c<.004) return snap(p);
       if(p[1]<0||X>2.9||p[2]<-.62||(p[1]<.215&&X<1.32&&p[2]<.6)||(p[2]<0&&X<1.25&&(X>.62||Math.hypot(p[0],p[1]+.261)>1.281))||(p[2]<-.45&&X>1.25)) return null; t+=c; } return null; }
   function restock(){ const n=Wood.list.filter(l=>Wood.inside(l)&&l.fuel>.3).length; if(!Wood.list.some(Wood.inside)) Wood.stack(); else for(let i=n;i<3;i++) Wood.add(); forced=true; }
   function pick(on){ picking=on; $('bIgn').setAttribute('aria-pressed',on); cv.classList.toggle('pick',on); $('mark').hidden=true;
-    if(on){ ignT=0; quench=.9; dev.queue.writeBuffer(stB,MAXL*CELLS*16,cells(.2)); wasLit=false; restock(); snd.hiss(); $('help').textContent='Das Feuer ist aus. Klicke auf ein Stück Holz, egal ob im Kamin, im Zimmer oder im Stapel.'; document.body.classList.remove('idle'); }
+    if(on){ ignT=0; quench=.9; dev.queue.writeBuffer(stB,MAXL*CELLS*16,cells(.2)); wasLit=false; restock(); snd.hiss(); $('help').textContent='The fire is out. Click any piece of wood to light it: in the fireplace, in the room or in the stack.'; document.body.classList.remove('idle'); }
     else $('help').innerHTML=HELP; }
   dev.queue.writeBuffer(stB,MAXL*CELLS*16,cells(.2));
   function upload(){
@@ -1054,7 +1048,7 @@ async function start(){
     build(it); dev.queue.writeBuffer(logB,0,logArr,0,nl*16); dev.queue.writeBuffer(nodeB,0,nodeArr,0,nn*8); nNodes=nn;
   }
   let nNodes=0, lastSlow=0, lastFill=0;
-  /* Das eine Simulationsvolumen umschließt immer alles, was heiß ist: anfangs nur den Feuerraum, später das halbe Zimmer */
+  /* The single simulation volume always encloses everything hot: just the firebox at first, half the room later */
   const HOME={lo:[-.63,.22,-.62],hi:[.63,1.26,.12]}, ROOM={lo:[-2.89,0,-.62],hi:[2.89,1.9,4.2]}, dom={lo:[...HOME.lo],hi:[...HOME.hi]}; let domP=null;
   function growDomain(dt){
     const lo=[...HOME.lo],hi=[...HOME.hi],add=(p,m,up)=>{ if(p[2]<-.02&&Math.abs(p[0])<.62) return; for(let i=0;i<3;i++){ lo[i]=Math.min(lo[i],p[i]-m); hi[i]=Math.max(hi[i],p[i]+(i===1?up:m)); } lo[1]=0; };
@@ -1085,7 +1079,7 @@ async function start(){
   cv.addEventListener('keydown',e=>{ const k={ArrowLeft:()=>goal.yaw-=.08,ArrowRight:()=>goal.yaw+=.08,ArrowUp:()=>goal.pitch+=.05,ArrowDown:()=>goal.pitch-=.05,'+':()=>goal.dist*=.92,'-':()=>goal.dist*=1.08}[e.key]; if(k){ k(); lim(); e.preventDefault(); } });
   function lim(){ goal.yaw=Math.max(-LIM.yaw,Math.min(LIM.yaw,goal.yaw)); goal.pitch=Math.max(LIM.pmin,Math.min(LIM.pmax,goal.pitch)); goal.dist=Math.max(LIM.dmin,Math.min(LIM.dmax,goal.dist)); }
   for(const i of document.querySelectorAll('input[type=range]')){ const f=()=>i.style.setProperty('--v',i.value+'%'); i.addEventListener('input',f); f(); }
-  { // Klick: ein Scheit. Gedrückt halten: immer weiter
+  { // Click: one log. Hold: keep adding
     const b=$('bLog'); let h=0,skip=false; const stop=()=>{ clearInterval(h); clearTimeout(h); h=0; };
     b.addEventListener('pointerdown',e=>{ if(e.button) return; stop(); skip=true; addLog(); h=setTimeout(()=>{ h=setInterval(addLog,130); },350); });
     for(const ev of ['pointerup','pointercancel','pointerleave','blur']) b.addEventListener(ev,stop); addEventListener('blur',stop); b.addEventListener('contextmenu',e=>e.preventDefault());
@@ -1096,7 +1090,7 @@ async function start(){
   let idleT; const wake=()=>{ document.body.classList.remove('idle'); clearTimeout(idleT); idleT=setTimeout(()=>picking||document.body.classList.add('idle'),6000); };
   for(const ev of ['pointermove','pointerdown','keydown','focusin','wheel']) addEventListener(ev,wake,{passive:true}); wake();
 
-  /* Klang: Grollen, Zischen und Knistern, komplett synthetisiert */
+  /* Sound: rumble, hiss and crackle, fully synthesized */
   const snd=(()=>{ let ac=null,master,bed,noise,next=0,kn=0,on=false;
     const burstAt=(t,f,q,g,d)=>{ const s=ac.createBufferSource(),b=ac.createBiquadFilter(),v=ac.createGain(),p=ac.createStereoPanner(); s.buffer=noise; b.type='bandpass'; b.frequency.value=f; b.Q.value=q; p.pan.value=Math.random()*1.2-.6; v.gain.setValueAtTime(g,t); v.gain.exponentialRampToValueAtTime(1e-4,t+d); s.connect(b).connect(v).connect(p).connect(master); s.start(t,Math.random()*3,d+.02); };
     const init=()=>{ ac=new AudioContext(); master=ac.createGain(); master.gain.value=0; master.connect(ac.destination); bed=ac.createGain(); bed.gain.value=0; bed.connect(master);
@@ -1110,7 +1104,7 @@ async function start(){
       hiss(){ if(!on) return; const t=ac.currentTime; burstAt(t,5200,.5,.5,1.3); burstAt(t,2600,.6,.3,.9); },
       knock(v){ if(!on||ac.currentTime<kn) return; const t=ac.currentTime,g=Math.min(1,v/3); kn=t+.05; burstAt(t,210+Math.random()*160,3,1.5*g,.09); burstAt(t,650+Math.random()*350,4,.55*g,.05); },
       poke(k){ if(!on) return; const t=ac.currentTime; burstAt(t,160,.8,1.1*k,.16); for(let i=0;i<14;i++) burstAt(t+Math.random()*.6,1500+Math.random()*4500,2,.3*Math.random()*k,.02); } }; })();
-  $('bSnd').onclick=()=>{ let on=false; try{ on=snd.toggle(); }catch(e){ console.warn(e); } $('bSnd').textContent=on?'Ton aus':'Ton an'; $('bSnd').setAttribute('aria-pressed',on); };
+  $('bSnd').onclick=()=>{ let on=false; try{ on=snd.toggle(); }catch(e){ console.warn(e); } $('bSnd').textContent=on?'Sound off':'Sound on'; $('bSnd').setAttribute('aria-pressed',on); };
 
   /* Frame */
   const u=new Float32Array(80), B={pos:[0,0,0],R:[1,0,0],U:[0,1,0],F:[0,0,-1],tan:.4}; let prev=null,pj=[0,0];
@@ -1125,12 +1119,12 @@ async function start(){
   let fr=0,si=0,time=0,last=0,inflight=0,ema=16,tune=0,shown=false;
   function frame(now){
     if(dead) return; requestAnimationFrame(frame);
-    if(inflight>1||now-last<10.5) return; // höchstens ~90 Bilder/s, spart Strom und hält die Simulation gleichmäßig
+    if(inflight>1||now-last<10.5) return; // at most ~90 fps, saves power and keeps the simulation even
     const raw=last?now-last:16; last=now; const dt=Math.min(.033,Math.max(.004,raw/1000)); time+=dt;
     if(raw<200) ema+=(raw-ema)*.05;
     if(++tune>90&&!document.hidden){ if(ema>25&&quality>.45){ quality=Math.max(.45,quality*.82); tune=0; } else if(ema<17.5&&quality<1&&tune>900){ quality=Math.min(1,quality*1.12); tune=0; } }
     resize(); const mv=camera(dt), g=fr&1, str=Math.sqrt(val('sFire'))*1.15+.12*boost;
-    wood(dt); quench-=dt; if(!picking) ignT-=dt; if(ember>.15&&!picking&&!wasLit){ wasLit=true; $('help').innerHTML=HELP; } if(wasLit&&ember<.012&&ignT<0){ wasLit=false; $('help').textContent='Das Feuer ist heruntergebrannt. „Neu anzünden“ schichtet frisches Holz auf.'; wake(); } if(fr===25&&!picking) ignite(spot); boost*=Math.exp(-dt*.8); burst=Math.max(0,burst-dt*2.2); settle=Math.max(0,settle-1);
+    wood(dt); quench-=dt; if(!picking) ignT-=dt; if(ember>.15&&!picking&&!wasLit){ wasLit=true; $('help').innerHTML=HELP; } if(wasLit&&ember<.012&&ignT<0){ wasLit=false; $('help').textContent='The fire has burned down. “Relight” stacks fresh wood.'; wake(); } if(fr===25&&!picking) ignite(spot); boost*=Math.exp(-dt*.8); burst=Math.max(0,burst-dt*2.2); settle=Math.max(0,settle-1);
     const j=[hal(fr%16+1,2)-.5,hal(fr%16+1,3)-.5], now4=[...B.pos,0,...B.R,0,...B.U,0,...B.F,0];
     u.set(now4,0); u.set(prev||now4,16); u.set([W,H,1/W,1/H,...j,...pj,time,dt,fresh?0:fr+2,fresh?0:settle?7:mv?48:320,str,val('sWind'),(.05+.42*str)*Math.min(1.5,ember*1.6)+burst*9*Math.min(1,ember*4),val('sMoon'),...pokePos,pokeAmt,nNodes,B.tan,W/H,boost],32); u[3]=burning; u.set([Wood.list.length,ember,quench>0?1:0,1.25/(1+.72*Math.max(0,load-.5)**.42),...ignPos,ignT>0&&quench<=0?Math.min(1,ignT*2):0],56);
     const d0=dom.lo,d1=dom.hi.map((v,i)=>v-d0[i]); u.set(domP||[...d0,0,...d1,0],72); domP=[...d0,0,...d1,0]; u.set(domP,64);
@@ -1153,7 +1147,7 @@ async function start(){
   }
   requestAnimationFrame(frame);
 }
-start().catch(e=>{ console.error(e); fail('Das Feuer ließ sich nicht entzünden',String(e.message||e)); });
+start().catch(e=>{ console.error(e); fail('The fire could not be lit',String(e.message||e)); });
 }
 </script>
 </body>
