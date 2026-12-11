@@ -1,31 +1,50 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
-<head>
-<meta charset="utf-8">
-<title>Vibeplace</title>
-<meta name="description" content="An interactive 3D fireplace in your browser: simulated flames, ray-traced firelight and burning logs, powered by WebGPU.">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Grenze:wght@500;600&family=Alegreya+Sans:wght@500;700&display=swap">
-</head>
-<body>
-<canvas id="c" tabindex="0" aria-label="3D fireplace. Arrow keys rotate the camera, plus and minus zoom."></canvas>
-<div id="mark" hidden></div>
-<header><h1>Vibeplace</h1><p id="help" role="status">Drag to look around, scroll to zoom, click the fire to stir the embers.<br>Hold “Add wood” until the fireplace overflows</p></header>
-<div id="bar">
-  <label for="sFire">Flames<input id="sFire" type="range" min="0" max="100" value="60"></label>
-  <label for="sWind">Draft<input id="sWind" type="range" min="0" max="100" value="15"></label>
-  <label for="sMoon">Moonlight<input id="sMoon" type="range" min="0" max="100" value="45"></label>
-  <div class="btns">
-    <button id="bLog" class="main" type="button">Add wood</button>
-    <button id="bIgn" type="button" aria-pressed="false">Relight</button>
-    <button id="bPoke" type="button">Stir</button>
-    <button id="bClr" type="button">Tidy up</button>
-    <button id="bSnd" type="button" aria-pressed="false">Sound on</button>
-  </div>
-</div>
-<div id="msg" role="status"><h2>Lighting the fire</h2><p>Compiling shaders.</p></div>
+  <head>
+    <meta charset="utf-8" />
+    <title>Vibeplace</title>
+    <meta
+      name="description"
+      content="An interactive 3D fireplace in your browser: simulated flames, ray-traced firelight and burning logs, powered by WebGPU."
+    />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Grenze:wght@500;600&family=Alegreya+Sans:wght@500;700&display=swap"
+    />
+  </head>
+  <body>
+    <canvas
+      id="c"
+      tabindex="0"
+      aria-label="3D fireplace. Arrow keys rotate the camera, plus and minus zoom."
+    ></canvas>
+    <div id="mark" hidden></div>
+    <header>
+      <h1>Vibeplace</h1>
+      <p id="help" role="status">
+        Drag to look around, scroll to zoom, click the fire to stir the embers.<br />Hold “Add wood” until the
+        fireplace overflows
+      </p>
+    </header>
+    <div id="bar">
+      <label for="sFire">Flames<input id="sFire" type="range" min="0" max="100" value="60" /></label>
+      <label for="sWind">Draft<input id="sWind" type="range" min="0" max="100" value="15" /></label>
+      <label for="sMoon">Moonlight<input id="sMoon" type="range" min="0" max="100" value="45" /></label>
+      <div class="btns">
+        <button id="bLog" class="main" type="button">Add wood</button>
+        <button id="bIgn" type="button" aria-pressed="false">Relight</button>
+        <button id="bPoke" type="button">Stir</button>
+        <button id="bClr" type="button">Tidy up</button>
+        <button id="bSnd" type="button" aria-pressed="false">Sound on</button>
+      </div>
+    </div>
+    <div id="msg" role="status">
+      <h2>Lighting the fire</h2>
+      <p>Compiling shaders.</p>
+    </div>
 
-<script type="module" src="/src/main.js"></script>
-</body>
+    <script type="module" src="/src/main.js"></script>
+  </body>
 </html>
